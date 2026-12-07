@@ -1,0 +1,11 @@
+<resources>
+    <string name="accessibility_description">读取元宝页面并模拟点击、滑动和填写模板，完成你选定的每日任务。只在运行任务时操作元宝；不上传屏幕内容。可在应用或通知中随时停止。</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#0B6B63</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#D8ECEF</item>
+        <item name="android:navigationBarColor">#5DA6BE</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

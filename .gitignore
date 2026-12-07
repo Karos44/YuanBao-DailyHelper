@@ -1,0 +1,25 @@
+# Build outputs & local caches
+build/
+dist/
+work/
+.android-tools/
+*.apk
+*.ap_
+*.dex
+*.class
+*.jar
+*.log
+
+# Private signing keys (NEVER commit these!)
+*.keystore
+*.jks
+keystore.properties
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+__pycache__/
+*.pyc

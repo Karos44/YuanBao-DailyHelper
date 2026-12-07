@@ -1,0 +1,96 @@
+package local.yuanbao.helper;
+
+import java.util.Calendar;
+import java.util.regex.*;
+
+public final class Rules {
+    public static String normalized(String s){return s==null?"":s.replaceAll("[\\s\\u00a0\\u200b\\u3000]+","");}
+    public static boolean sampleReady(String labels){String s=normalized(labels);return s.contains("用示例体验")&&s.contains("拍单题");}
+    public static long windowScore(long area,boolean active,boolean focused){return area+(area>=10000?(active?2000000000L:focused?1000000000L:0):0);}
+    public static boolean cardsBelowHeading(int headingBottom,int screenHeight){return screenHeight>0&&headingBottom>screenHeight*.65;}
+    public static boolean welfareEntry(String label){String s=normalized(label);return s.equals("福利中心")||s.equals("返回福利中心");}
+    public static boolean isVideoTemplate(String text){
+        String s=normalized(text).toLowerCase(java.util.Locale.ROOT);
+        return s.contains("视频")||s.contains("code-to-video")||s.contains("video")||s.contains("运镜")||s.contains("分镜")||s.contains("动效");
+    }
+    public static int parsePoints(String text){
+        if(text==null)return -1;
+        String clean=text.replace(",","").replace("，","");
+        Matcher m=Pattern.compile("我的积分[:：\\s]*(\\d+)").matcher(clean);
+        if(m.find()){
+            try{return Integer.parseInt(m.group(1));}catch(NumberFormatException ignored){}
+        }
+        String norm=normalized(clean);
+        if(norm.matches("\\d{1,8}")){
+            try{return Integer.parseInt(norm);}catch(NumberFormatException ignored){}
+        }
+        return -1;
+    }
+    public static boolean needsBinding(String text){
+        String s=normalized(text);
+        if(s.isEmpty()||s.contains("奖励已绑定"))return false;
+        return s.contains("去绑定")||s.contains("绑定qq")||s.contains("绑定QQ")
+            ||s.contains("绑定账号")||s.contains("绑定手机")||s.contains("请先绑定")||s.contains("未绑定");
+    }
+    public static boolean isRedeemUnavailable(String text){
+        String s=normalized(text);
+        return s.contains("补货中")||s.contains("已兑完")||s.contains("已达上限")||s.contains("已抢光")||s.contains("明日再来")||s.contains("已兑换");
+    }
+
+    public static final String[] IDS={"daily","same_template","fun","writing","photo_question","photo_edit"};
+    public static final String[] NAMES={"每日提问","同款模版","趣味问答","写作主题","拍题案例","P图模板"};
+
+    public static String[] markersFor(String id){
+        if("daily".equals(id))return new String[]{"每日问元宝得积分","每日问元宝","签到提醒","距本轮结束还有"};
+        if("same_template".equals(id))return new String[]{"试试大家都在玩的模版","做同款模版得积分","做同款"};
+        if("fun".equals(id))return new String[]{"点击查看趣味内容","趣问元宝得积分","趣问元宝"};
+        if("writing".equals(id))return new String[]{"使用写作能力生成结果","使用写作能力","去写作"};
+        if("photo_question".equals(id))return new String[]{"拍摄题目生成结果","使用拍题能力","去拍题"};
+        if("photo_edit".equals(id))return new String[]{"使用P图能力生成结果","使用P图能力","去P图"};
+        return new String[0];
+    }
+
+    public static String nameOf(String id){
+        for(int i=0;i<IDS.length;i++)if(IDS[i].equals(id))return NAMES[i];
+        return id;
+    }
+
+    public static long next(Calendar now,int hour,int minute) {
+        if(hour<0||hour>23||minute<0||minute>59) throw new IllegalArgumentException("时间无效");
+        Calendar c=(Calendar)now.clone(); c.set(Calendar.HOUR_OF_DAY,hour);c.set(Calendar.MINUTE,minute);
+        c.set(Calendar.SECOND,0);c.set(Calendar.MILLISECOND,0);
+        if(c.getTimeInMillis()<=now.getTimeInMillis()) c.add(Calendar.DAY_OF_MONTH,1);
+        return c.getTimeInMillis();
+    }
+
+    public static int[] progress(String text) {
+        Matcher m=Pattern.compile("(\\d+)\\s*/\\s*(\\d+)").matcher(text==null?"":text);
+        if(!m.find()) throw new IllegalStateException("无法读取任务进度");
+        int done=Integer.parseInt(m.group(1)),total=Integer.parseInt(m.group(2));
+        if(total<1||total>10||done>total) throw new IllegalStateException("任务进度异常");
+        return new int[]{done,total};
+    }
+
+    public static int[] progressOrNull(String text){
+        try{return progress(text);}catch(IllegalStateException e){return null;}
+    }
+
+    public static int[] taskProgress(String text){
+        int sections=0;
+        String norm=normalized(text);
+        for(String marker:new String[]{"试试大家都在玩的模版","点击查看趣味内容","使用写作能力","使用拍题能力","使用P图能力"})
+            if(norm.contains(marker))sections++;
+        if(sections>1)throw new IllegalStateException("匹配到了多个任务，不能借用其他任务的进度");
+        return progress(text);
+    }
+
+    /** True if a single-task block (not spanning multiple task cards) displays "已领取" or "今日已完成". */
+    public static boolean isSingleSectionClaimed(String text){
+        String norm=normalized(text);
+        if(!norm.contains("已领取")&&!norm.contains("今日已完成"))return false;
+        int sections=0;
+        for(String marker:new String[]{"每日问元宝","试试大家都在玩的模版","做同款模版得积分","点击查看趣味内容","趣问元宝","使用写作能力","拍摄题目生成结果","使用P图能力"})
+            if(norm.contains(marker))sections++;
+        return sections<=2;
+    }
+}

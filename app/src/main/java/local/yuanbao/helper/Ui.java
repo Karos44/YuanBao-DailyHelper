@@ -1,0 +1,581 @@
+package local.yuanbao.helper;
+
+import android.graphics.Rect;
+import android.view.accessibility.*;
+import java.util.*;
+
+final class Ui {
+    static class Node {
+        String text,desc,cls,id;boolean enabled,clickable,visible;Rect rect=new Rect();Node parent;
+        List<Node> children=new ArrayList<>();
+        boolean shown(){return enabled&&visible&&rect.width()>0&&rect.height()>0&&rect.left>=0&&rect.top>=0;}
+    }
+    List<Node> nodes=new ArrayList<>();
+    static String value(CharSequence c){return c==null?"":c.toString();}
+    static Ui read(TaskService service)throws Exception{
+        return service.onMain(()->{
+            AccessibilityNodeInfo root=targetRoot(service);
+            if(root==null)return null;
+            root.refresh();Ui ui=new Ui();ui.copy(root,null,0);root.recycle();return ui;
+        });
+    }
+    static Ui readAnyActive(TaskService service)throws Exception{
+        return service.onMain(()->{
+            AccessibilityNodeInfo root=service.getRootInActiveWindow();
+            if(root==null)return null;
+            root.refresh();Ui ui=new Ui();ui.copy(root,null,0);root.recycle();return ui;
+        });
+    }
+    static String activePackage(TaskService service)throws Exception{
+        return service.onMain(()->{
+            AccessibilityNodeInfo root=service.getRootInActiveWindow();
+            if(root==null)return "";
+            try{return value(root.getPackageName());}finally{root.recycle();}
+        });
+    }
+    static AccessibilityNodeInfo targetRoot(TaskService service){
+        AccessibilityNodeInfo best=null;long score=-1;
+        for(AccessibilityWindowInfo w:service.getWindows()){
+            AccessibilityNodeInfo r=w.getRoot();if(r==null)continue;
+            Rect b=new Rect();w.getBoundsInScreen(b);long a=(long)b.width()*b.height();
+            if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION&&!Engine.TARGET.equals(value(r.getPackageName()))&&w.isActive()&&a>100000){
+                r.recycle();if(best!=null)best.recycle();return null;
+            }
+            long candidate=Rules.windowScore(a,w.isActive(),w.isFocused());
+            if(Engine.TARGET.equals(value(r.getPackageName()))&&candidate>score){if(best!=null)best.recycle();best=r;score=candidate;}
+            else r.recycle();
+        }
+        if(best==null){best=service.getRootInActiveWindow();if(best!=null&&!Engine.TARGET.equals(value(best.getPackageName()))){best.recycle();best=null;}}
+        return best;
+    }
+    void copy(AccessibilityNodeInfo info,Node parent,int depth){
+        if(depth>65||nodes.size()>5000)return;
+        Node n=new Node();n.text=value(info.getText());n.desc=value(info.getContentDescription());
+        n.cls=value(info.getClassName());n.id=info.getViewIdResourceName();n.parent=parent;
+        n.enabled=info.isEnabled();n.clickable=info.isClickable();n.visible=info.isVisibleToUser();info.getBoundsInScreen(n.rect);
+        nodes.add(n);if(parent!=null)parent.children.add(n);
+        for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo child=info.getChild(i);if(child!=null){copy(child,n,depth+1);child.recycle();}}
+    }
+    boolean has(String text){
+        String key=Rules.normalized(text);
+        for(Node n:nodes)if(n.shown()&&(Rules.normalized(n.text).equals(key)||Rules.normalized(n.desc).equals(key)))return true;
+        return false;
+    }
+    String describe(){
+        LinkedHashSet<String> labels=new LinkedHashSet<>();int length=0;
+        for(Node n:nodes)if(n.shown()){
+            String s=Rules.normalized(n.text.isEmpty()?n.desc:n.text);
+            if(s.isEmpty()||s.length()>45||!labels.add(s))continue;
+            length+=s.length();if(labels.size()>=12||length>=180)break;
+        }
+        return labels.isEmpty()?"无可读控件（节点数="+nodes.size()+"）":String.join(" / ",labels);
+    }
+    /** Stable page fingerprint for scroll-bottom detection, ignoring live countdown timers. */
+    String stableDescribe(){
+        return describe().replaceAll("\\d{1,2}:\\d{2}:\\d{2}","<T>");
+    }
+    boolean contains(String text){
+        String key=Rules.normalized(text);
+        for(Node n:nodes)if(n.shown()&&(Rules.normalized(n.text).contains(key)||Rules.normalized(n.desc).contains(key)))return true;
+        return false;
+    }
+    boolean containsAny(String... keys){
+        for(String k:keys)if(contains(k))return true;
+        return false;
+    }
+    List<Node> findAll(String text,boolean desc){
+        String key=Rules.normalized(text);
+        LinkedHashMap<String,Node> matches=new LinkedHashMap<>();
+        for(Node n:nodes)if(n.shown()&&Rules.normalized(desc?n.desc:n.text).equals(key)){
+            matches.put(n.rect.toShortString(),n);
+        }
+        List<Node> list=new ArrayList<>(matches.values());
+        Collections.sort(list,(a,b)->{
+            int clk=Boolean.compare(b.clickable,a.clickable);
+            if(clk!=0)return clk;
+            int top=Integer.compare(a.rect.top,b.rect.top);
+            return top!=0?top:Integer.compare(a.rect.left,b.rect.left);
+        });
+        return list;
+    }
+    Node find(String text,boolean desc){
+        List<Node> list=findAll(text,desc);
+        return list.isEmpty()?null:list.get(0);
+    }
+    Node either(String text){
+        Node n=find(text,false);
+        return n!=null?n:find(text,true);
+    }
+    Node findContains(String keyword){
+        String key=Rules.normalized(keyword);
+        Node best=null;
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            if(Rules.normalized(n.text).contains(key)||Rules.normalized(n.desc).contains(key)){
+                if(best==null||(n.clickable&&!best.clickable)||n.rect.top<best.rect.top)best=n;
+            }
+        }
+        return best;
+    }
+    Node findTemplateSendButton(int screenWidth,int screenHeight){
+        Node best=null;
+        int minLeft=(int)(screenWidth*0.65f);
+        int minTop=(int)(screenHeight*0.75f);
+        for(Node n:nodes){
+            if(!n.shown()||!n.clickable)continue;
+            if(!"android.widget.Button".equals(n.cls))continue;
+            if(n.rect.left>=minLeft&&n.rect.top>=minTop){
+                if(best==null||n.rect.bottom>best.rect.bottom||(n.rect.bottom==best.rect.bottom&&n.rect.right>best.rect.right)){
+                    best=n;
+                }
+            }
+        }
+        return best;
+    }
+    String templateTitle(int screenHeight){
+        int maxTop=(int)(screenHeight*0.18f);
+        Node best=null;
+        for(Node n:nodes){
+            if(!n.shown()||n.rect.top>maxTop)continue;
+            String t=n.text.trim();
+            if(t.isEmpty()||t.equals("返回")||t.equals("分享")||t.equals("图1")||t.length()>30)continue;
+            if(best==null||n.rect.top<best.rect.top)best=n;
+        }
+        return best!=null?best.text.trim():"";
+    }
+    String templatePromptText(int screenHeight){
+        int minTop=(int)(screenHeight*0.55f);
+        StringBuilder sb=new StringBuilder();
+        for(Node n:nodes){
+            if(!n.shown()||n.rect.top<minTop)continue;
+            String t=n.text.trim();
+            if(!t.isEmpty()&&!t.equals("图1")&&!t.equals("图2")){
+                if(sb.length()>0)sb.append(' ');
+                sb.append(t);
+            }
+            String d=n.desc.trim();
+            if(!d.isEmpty()&&!d.equals(t)&&!d.equals("图1")&&!d.equals("图2")){
+                if(sb.length()>0)sb.append(' ');
+                sb.append(d);
+            }
+        }
+        return sb.toString();
+    }
+    Node findWelfarePill(int screenHeight){
+        if(drawerOpen())return null;
+        int minTop=(int)(screenHeight*0.5f);
+        Node best=null;
+        for(Node n:nodes){
+            if(!n.shown()||n.rect.top<minTop)continue;
+            if(Rules.normalized(n.text).equals("福利中心")||Rules.normalized(n.desc).equals("福利中心")){
+                if(best==null||n.rect.width()>best.rect.width())best=n;
+            }
+        }
+        return best;
+    }
+    Node findDailyAskButton(){
+        int dailyY=-1,funY=Integer.MAX_VALUE;
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            String t=Rules.normalized(n.text+" "+n.desc);
+            if((t.contains("每日问元宝")||t.contains("签到提醒")||t.contains("距本轮结束还有"))&&(dailyY<0||n.rect.top<dailyY))dailyY=n.rect.top;
+            if((t.contains("趣问元宝")||t.contains("点击查看趣味内容")||t.contains("做同款模版")||t.contains("试试大家都在玩的模版"))&&n.rect.top<funY)funY=n.rect.top;
+        }
+        if(dailyY<0)return null;
+        Node best=null;int bestDist=Integer.MAX_VALUE;
+        List<Node> asks=new ArrayList<>(findAll("去提问",false));
+        asks.addAll(findAll("去提问",true));
+        for(Node n:asks){
+            if(n.rect.top>=funY)continue;
+            int dist=Math.abs(n.rect.centerY()-dailyY);
+            if(dist<500&&dist<bestDist){best=n;bestDist=dist;}
+        }
+        return best;
+    }
+    boolean dailyCompleted(){
+        int dailyY=-1,funY=Integer.MAX_VALUE;
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            String t=Rules.normalized(n.text+" "+n.desc);
+            if((t.contains("每日问元宝")||t.contains("签到提醒")||t.contains("距本轮结束还有"))&&(dailyY<0||n.rect.top<dailyY))dailyY=n.rect.top;
+            if((t.contains("趣问元宝")||t.contains("点击查看趣味内容")||t.contains("做同款模版")||t.contains("试试大家都在玩的模版"))&&n.rect.top<funY)funY=n.rect.top;
+        }
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            if(Rules.normalized(n.text).equals("今日已完成")||Rules.normalized(n.desc).equals("今日已完成")){
+                if(dailyY<0||n.rect.top<funY)return true;
+            }
+        }
+        return false;
+    }
+    boolean drawerOpen(){
+        return either("福利中心")!=null
+            &&(either("创建分组")!=null||either("成果空间")!=null||either("批量操作")!=null||(either("搜索")!=null&&either("抽屉页入口")==null));
+    }
+    boolean chatReady(){
+        if(drawerOpen()||either("抽屉页入口")==null)return false;
+        for(Node n:nodes)if(n.shown()&&n.cls.equals("android.widget.EditText"))return true;
+        return false;
+    }
+    boolean loading(){return contains("skeleton")&&!welfare()&&!chatReady()&&!drawerOpen();}
+    Node current(Node previous){
+        if(previous==null)return null;
+        Node best=null;long bestDist=Long.MAX_VALUE;
+        for(Node n:nodes){
+            if(!n.shown()||!n.cls.equals(previous.cls))continue;
+            if(!n.text.equals(previous.text)||!n.desc.equals(previous.desc))continue;
+            if(previous.id!=null&&!previous.id.equals(n.id))continue;
+            if(n.rect.equals(previous.rect))return n;
+            long dx=n.rect.centerX()-previous.rect.centerX();
+            long dy=n.rect.centerY()-previous.rect.centerY();
+            long dist=dx*dx+dy*dy;
+            if(dist<bestDist){best=n;bestDist=dist;}
+        }
+        return best;
+    }
+    boolean sampleReady(){
+        StringBuilder labels=new StringBuilder();
+        for(Node n:nodes)if(n.shown())labels.append(n.text).append(' ').append(n.desc).append(' ');
+        return Rules.sampleReady(labels.toString());
+    }
+    boolean welfare(){
+        if(drawerOpen()||mallPage()||orderDetailPage())return false;
+        return contains("当日凌晨0点更新任务")
+            ||contains("每日问元宝")
+            ||contains("做同款模版得积分")
+            ||contains("试试大家都在玩的模版")
+            ||contains("趣问元宝")
+            ||contains("点击查看趣味内容")
+            ||contains("使用写作能力生成结果")
+            ||contains("拍摄题目生成结果")
+            ||contains("使用P图能力生成结果")
+            ||(has("兑换商城")&&has("奖品记录")&&contains("规则"));
+    }
+    boolean atWelfareTop(){
+        return contains("每日问元宝")||contains("签到提醒");
+    }
+    boolean camera(){return contains("案例演示")||contains("请平行于纸面拍摄")||contains("点击照亮")||sampleReady();}
+    boolean hasRewardPopupText(){
+        if(camera()||welfare()||mallPage()||has("去使用")||has("立即兑换"))return false;
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            String t=Rules.normalized(n.text);
+            if(t.matches(".*\\d+积分.*")||t.contains("恭喜获得")||t.contains("恭喜完成")||t.contains("领取成功")||t.contains("签到成功")){
+                return true;
+            }
+        }
+        return false;
+    }
+    Node findRewardCloseButton(){
+        if(camera()||has("去使用")||has("立即兑换"))return null;
+        if((contains("新版本")&&contains("立即更新"))||contains("新功能")||contains("青少年模式")||contains("未成年人模式")){
+            for(String label:new String[]{"暂不更新","以后再说","下次再说","我知道了","知道了","跳过","关闭","取消","close"}){
+                Node btn=either(label);
+                if(btn!=null)return btn;
+            }
+        }
+        boolean hasRewardText=false;
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            String t=Rules.normalized(n.text);
+            if(t.matches(".*\\d+积分.*")||t.contains("恭喜获得")||t.contains("恭喜完成")||t.contains("任务完成")||t.contains("签到成功")||t.contains("领取成功")){
+                hasRewardText=true;break;
+            }
+        }
+        if(!hasRewardText)return null;
+        for(String label:new String[]{"close","关闭","开心收下","我知道了","知道了","收下"}){
+            Node btn=either(label);
+            if(btn!=null)return btn;
+        }
+        return null;
+    }
+    boolean hasTaskMarker(String id){
+        return containsAny(Rules.markersFor(id));
+    }
+    Node section(String anchor){
+        List<Node> matches=new ArrayList<>();
+        String key=Rules.normalized(anchor);
+        for(Node n:nodes)if(n.shown()&&(Rules.normalized(n.text).contains(key)||Rules.normalized(n.desc).contains(key)))matches.add(n);
+        List<Node> roots=new ArrayList<>();
+        for(Node n:matches){Node p=n.parent;while(p!=null&&!matches.contains(p))p=p.parent;if(p==null)roots.add(n);}
+        if(roots.isEmpty()||roots.get(0).parent==null)return null;
+        return roots.get(0).parent;
+    }
+    static String texts(Node n){
+        StringBuilder b=new StringBuilder();
+        if(!n.text.isEmpty())b.append(n.text);
+        if(!n.desc.isEmpty()&&!n.desc.equals(n.text)){if(b.length()>0)b.append(' ');b.append(n.desc);}
+        for(Node c:n.children){
+            String ct=texts(c);
+            if(!ct.isEmpty()){if(b.length()>0)b.append(' ');b.append(ct);}
+        }
+        return b.toString();
+    }
+    int[] progressForId(String id){
+        if("daily".equals(id)){
+            if(dailyCompleted())return new int[]{1,1};
+            if(findDailyAskButton()!=null)return new int[]{0,1};
+            return null;
+        }
+        for(String marker:Rules.markersFor(id)){
+            List<int[]> values=counterValues(Rules.normalized(marker));
+            if(!values.isEmpty())return values.get(0);
+        }
+        // Single-shot tasks (e.g. same_template / fun without "(0/3)") show a gray "已领取" badge once done.
+        for(String marker:Rules.markersFor(id)){
+            if(hasClaimedBadgeNear(Rules.normalized(marker)))return new int[]{1,1};
+        }
+        return null;
+    }
+    private boolean hasClaimedBadgeNear(String key){
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            if(!Rules.normalized(n.text).contains(key)&&!Rules.normalized(n.desc).contains(key))continue;
+            Node p=n;
+            for(int level=0;p!=null&&level<5;level++,p=p.parent){
+                String block=texts(p);
+                if(Rules.isSingleSectionClaimed(block))return true;
+            }
+            // Also check same horizontal row as the section heading (e.g. "趣问元宝得积分   已领取")
+            for(Node sib:nodes){
+                if(!sib.shown()||sib==n)continue;
+                String st=Rules.normalized(sib.text.isEmpty()?sib.desc:sib.text);
+                if((st.equals("已领取")||st.equals("今日已完成"))&&Math.abs(sib.rect.centerY()-n.rect.centerY())<Math.max(70,n.rect.height()*2)){
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    int[] progress(String anchor){
+        String key=Rules.normalized(anchor);
+        List<int[]> values=counterValues(key);
+        if(values.isEmpty()){
+            String alias=anchor.contains("拍摄题目")?"使用拍题能力":anchor.contains("写作")?"使用写作能力":anchor.contains("P图")?"使用P图能力":anchor;
+            values=counterValues(Rules.normalized(alias));
+        }
+        if(values.isEmpty())return null;
+        return values.get(0);
+    }
+    List<int[]> counterValues(String key){
+        List<int[]> values=new ArrayList<>();
+        for(Node n:nodes)if(Rules.normalized(n.text).contains(key)||Rules.normalized(n.desc).contains(key)){
+            Node p=n;for(int level=0;p!=null&&level<6;level++,p=p.parent){
+                try{values.add(Rules.taskProgress(texts(p)));break;}catch(IllegalStateException ignored){}
+            }
+        }
+        return values;
+    }
+    static boolean inside(Node n,Node parent){if(parent==null)return false;for(Node p=n;p!=null;p=p.parent)if(p==parent)return true;return false;}
+    static class MallCardMatch {
+        boolean found;
+        String actionText="";
+        Node actionNode;
+    }
+    boolean mallPage(){
+        if(drawerOpen()||orderDetailPage())return false;
+        if(has("兑换商城")&&(contains("全部商品")||contains("我的积分")||contains("回到顶部")||contains("音频权益")||contains("社交权益")||contains("每天限兑换")||contains("限兑换")))return true;
+        return contains("我的积分")||contains("回到顶部")||contains("每天限兑换")||contains("每14天限兑换")||contains("每30天限兑换");
+    }
+    boolean orderDetailPage(){
+        return contains("订单详情")||contains("商品金额")||has("立即使用")||has("待使用")||has("已使用");
+    }
+    boolean orderNeedsBinding(){
+        StringBuilder sb=new StringBuilder();
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            if(!n.text.isEmpty())sb.append(n.text).append(' ');
+            if(!n.desc.isEmpty()&&!n.desc.equals(n.text))sb.append(n.desc).append(' ');
+        }
+        return Rules.needsBinding(sb.toString());
+    }
+    boolean orderUsed(){
+        return has("已使用")&&!has("待使用")&&!has("立即使用");
+    }
+    int readPoints(int screenHeight){
+        int maxTop=(int)(screenHeight*0.30f);
+        // 1. Prefer explicit "我的积分: NNNNN" text in sticky top bar.
+        for(Node n:nodes){
+            if(!n.shown()||n.rect.top>maxTop)continue;
+            String t=n.text+" "+n.desc;
+            if(t.contains("我的积分")){
+                int v=Rules.parsePoints(t);
+                if(v>=0)return v;
+                if(n.parent!=null){
+                    int pv=Rules.parsePoints(texts(n.parent));
+                    if(pv>=0)return pv;
+                }
+            }
+        }
+        // 2. Fallback: standalone points integer near top bar (welfare center or mall top header).
+        int best=-1;
+        int bestTop=Integer.MAX_VALUE;
+        for(Node n:nodes){
+            if(!n.shown()||n.rect.top>maxTop||n.rect.top<Math.round(screenHeight*0.04f))continue;
+            String raw=Rules.normalized(n.text.isEmpty()?n.desc:n.text);
+            if(raw.matches("\\d{3,8}")){
+                int v=Rules.parsePoints(raw);
+                if(v>=0&&n.rect.top<bestTop){best=v;bestTop=n.rect.top;}
+            }
+        }
+        return best;
+    }
+    MallCardMatch findMallCard(String itemName,int screenWidth,int screenHeight){
+        MallCardMatch res=new MallCardMatch();
+        String key=Rules.normalized(itemName);
+        if(key.isEmpty())return res;
+        Node title=null;
+        boolean titleExact=false;
+        long titleArea=Long.MAX_VALUE;
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            String nt=Rules.normalized(n.text);
+            String nd=Rules.normalized(n.desc);
+            boolean exact=nt.equals(key)||nd.equals(key);
+            boolean match=exact||nt.contains(key)||nd.contains(key);
+            if(!match)continue;
+            long area=(long)n.rect.width()*n.rect.height();
+            // Prefer exact leaf text node with smallest bounding box (avoids picking outer WebView card container).
+            if(title==null||(exact&&!titleExact)||(exact==titleExact&&area<titleArea)){
+                title=n;titleExact=exact;titleArea=area;
+            }
+        }
+        if(title==null)return res;
+        res.found=true;
+        int maxDx=(int)(screenWidth*0.28f);
+        int maxDy=(int)(screenHeight*0.32f);
+        int safeTop=(int)(screenHeight*0.18f);
+        int safeBottom=(int)(screenHeight*0.90f);
+        Node bestBtn=null;
+        int bestDy=Integer.MAX_VALUE;
+        for(Node n:nodes){
+            if(!n.shown()||n==title)continue;
+            // Must be strictly inside the on-screen clickable viewport (excludes off-screen WebView nodes & sticky top bar).
+            if(n.rect.top<safeTop||n.rect.bottom>safeBottom)continue;
+            String label=Rules.normalized(n.text.isEmpty()?n.desc:n.text);
+            if(!label.equals("兑换")&&!Rules.isRedeemUnavailable(label))continue;
+            boolean insideCard=inside(n,title);
+            if(!insideCard){
+                if(n.rect.centerY()<title.rect.top)continue;
+                int dy=n.rect.centerY()-title.rect.centerY();
+                if(dy<0||dy>maxDy)continue;
+                if(Math.abs(n.rect.centerX()-title.rect.centerX())>maxDx)continue;
+            }
+            int dy=Math.abs(n.rect.centerY()-title.rect.centerY());
+            if(dy<bestDy||(dy==bestDy&&n.clickable)){
+                bestDy=dy;
+                bestBtn=n;
+                res.actionText=label;
+            }
+        }
+        res.actionNode=bestBtn;
+        return res;
+    }
+    boolean loginPage(){
+        return (either("微信登录")!=null||either("QQ登录")!=null)
+            &&(contains("服务协议")||contains("隐私政策")||either("扫码登录")!=null||either("手机登录")!=null);
+    }
+    boolean settingsPage(){
+        return has("设置")&&(contains("账号设置")||contains("退出登录")||contains("关于元宝"));
+    }
+    boolean accountSettingsPage(){
+        return has("账号设置")&&(contains("绑定账号")||has("微信")||has("QQ"));
+    }
+    Node findSidebarAvatar(int screenHeight){
+        int minTop=(int)(screenHeight*0.65f);
+        for(Node n:nodes){
+            if(!n.shown()||n.rect.top<minTop)continue;
+            if(Rules.normalized(n.desc).equals("头像")&&n.rect.width()>=30&&n.rect.height()>=30)return n;
+        }
+        return null;
+    }
+    String findSidebarNickname(Node avatar){
+        if(avatar==null)return "";
+        Node best=null;
+        int bestDist=Integer.MAX_VALUE;
+        for(Node n:nodes){
+            if(!n.shown()||n==avatar)continue;
+            String t=n.text.trim();
+            if(t.isEmpty()||t.length()>28||t.equals("设置")||t.equals("元宝"))continue;
+            if(n.rect.left<avatar.rect.right-20)continue;
+            int dy=Math.abs(n.rect.centerY()-avatar.rect.centerY());
+            if(dy<avatar.rect.height()&&dy<bestDist){best=n;bestDist=dy;}
+        }
+        return best!=null?best.text.trim():"";
+    }
+    String homeGreetingNickname(){
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            String t=n.text.trim();
+            if(t.startsWith("Hi，")||t.startsWith("Hi,")){
+                String nick=t.substring(3).trim();
+                if(!nick.isEmpty()&&nick.length()<=28)return nick;
+            }
+        }
+        return "";
+    }
+    String detectProviderInAccountSettings(){
+        Node wxLabel=find("微信",false);
+        if(wxLabel==null)wxLabel=find("微信",true);
+        if(wxLabel!=null){
+            String right=rightRowValue(wxLabel);
+            if(!right.isEmpty()&&!right.contains("去绑定")&&!right.contains("未绑定"))return Accounts.WX;
+            if(rowContainerBound(wxLabel,"微信"))return Accounts.WX;
+        }
+        Node qqLabel=find("QQ",false);
+        if(qqLabel==null)qqLabel=find("QQ",true);
+        if(qqLabel!=null){
+            String right=rightRowValue(qqLabel);
+            if(!right.isEmpty()&&!right.contains("去绑定")&&!right.contains("未绑定"))return Accounts.QQ;
+            if(rowContainerBound(qqLabel,"QQ"))return Accounts.QQ;
+        }
+        // Fallback: scan any merged row node like "微信 见光" or "QQ 锖"
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            String t=Rules.normalized(n.text+" "+n.desc);
+            if(t.isEmpty()||t.contains("去绑定")||t.contains("未绑定")||t.contains("QQ音乐")||t.contains("QQ浏览器")||t.contains("授权"))continue;
+            if(t.startsWith("微信")&&t.length()>2&&t.length()<30)return Accounts.WX;
+            if(t.startsWith("QQ")&&t.length()>2&&t.length()<30)return Accounts.QQ;
+        }
+        return "";
+    }
+    private boolean rowContainerBound(Node label,String key){
+        Node p=label.parent;
+        for(int i=0;p!=null&&i<2;i++,p=p.parent){
+            String row=Rules.normalized(texts(p));
+            if(row.contains("手机号")||row.contains("AppleID"))break;
+            if(row.contains(key)&&!row.contains("去绑定")&&!row.contains("未绑定")&&row.length()>key.length()){
+                return true;
+            }
+        }
+        return false;
+    }
+    private String rightRowValue(Node label){
+        for(Node n:nodes){
+            if(!n.shown()||n==label)continue;
+            String t=n.text.trim().isEmpty()?n.desc.trim():n.text.trim();
+            if(t.isEmpty())continue;
+            if(n.rect.left>label.rect.right+12&&Math.abs(n.rect.centerY()-label.rect.centerY())<Math.max(48,label.rect.height()*2)){
+                return t;
+            }
+        }
+        return "";
+    }
+    boolean generating(){
+        for(Node n:nodes)if(n.shown()&&(n.desc.contains("中断模型回复")||n.desc.contains("停止生成")||n.desc.contains("停止回答")))return true;
+        return false;
+    }
+    static Boolean nativeClick(AccessibilityNodeInfo info,Node target){
+        Rect r=new Rect();info.getBoundsInScreen(r);
+        if(r.equals(target.rect)&&value(info.getClassName()).equals(target.cls)&&value(info.getText()).equals(target.text)&&value(info.getContentDescription()).equals(target.desc)){
+            AccessibilityNodeInfo p=AccessibilityNodeInfo.obtain(info);
+            try{for(int level=0;p!=null&&level<6;level++){
+                if(p.isClickable())return p.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                AccessibilityNodeInfo next=p.getParent();p.recycle();p=next;
+            }}finally{if(p!=null)p.recycle();}
+            return false;
+        }
+        for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo c=info.getChild(i);if(c!=null){Boolean result;try{result=nativeClick(c,target);}finally{c.recycle();}if(result!=null)return result;}}
+        return null;
+    }
+}

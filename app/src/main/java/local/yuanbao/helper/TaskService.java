@@ -1,0 +1,298 @@
+package local.yuanbao.helper;
+
+import android.accessibilityservice.*;
+import android.content.*;
+import android.graphics.Path;
+import android.graphics.Bitmap;
+import android.os.*;
+import android.view.accessibility.*;
+import java.util.concurrent.*;
+
+public class TaskService extends AccessibilityService {
+    static volatile TaskService current;
+    volatile boolean running,cancelled,checking;
+    volatile String lastActivity="";
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private PowerManager.WakeLock wake;
+    private long lastRewardShot;private boolean lastRewardVisible;
+    private final BroadcastReceiver screenReceiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context c,Intent i){if(Intent.ACTION_USER_PRESENT.equals(i.getAction())){
+            Schedule.resume(c);if(!running)State.presentReport(c);
+        }}
+    };
+    @Override protected void onServiceConnected(){
+        current=this;
+        IntentFilter filter=new IntentFilter(Intent.ACTION_USER_PRESENT);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(screenReceiver,filter,Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(screenReceiver,filter);
+        State.log(this,"无障碍服务已连接");Schedule.set(this);Schedule.resume(this);
+    }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event){
+        if(event.getEventType()==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED&&event.getClassName()!=null){
+            String name=event.getClassName().toString();
+            if(name.endsWith("Activity")||name.endsWith("ActivityV2"))lastActivity=name;
+        }
+    }
+    @Override public void onInterrupt(){stopTasks();}
+    @Override public void onDestroy(){
+        stopTasks();current=null;try{unregisterReceiver(screenReceiver);}catch(Exception ignored){}
+        super.onDestroy();
+    }
+    void bringYuanbaoForward()throws Exception{
+        onMain(()->{
+            Intent launch=getPackageManager().getLaunchIntentForPackage(Engine.TARGET);
+            if(launch==null)throw new IllegalStateException("没有安装元宝 App");
+            try{
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                startActivity(launch);
+            }catch(Exception ignored){
+                startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("launch_target",true));
+            }
+            return null;
+        });
+    }
+    synchronized void startTasks(boolean checkOnly,boolean automatic){
+        if(running){State.log(this,"已有任务运行中");return;}
+        boolean any=false;for(String id:Rules.IDS)if(State.prefs(this).getBoolean("selected_"+id,true))any=true;
+        if(!any){State.log(this,"请至少勾选一项任务");State.publishReport(this,"任务未启动","请至少勾选一项任务。");return;}
+        if(!State.unlocked(this)){
+            if(automatic)State.prefs(this).edit().putString("pending",State.day()).putBoolean("pending_check",checkOnly).apply();
+            State.publishReport(this,"任务等待解锁","手机处于锁屏状态，解锁后继续。");return;
+        }
+        running=true;cancelled=false;checking=checkOnly;
+        android.content.SharedPreferences.Editor reset=State.prefs(this).edit().remove("pending").putBoolean("report_pending",false);
+        reset.apply();
+        State.clearTodayTasksFor(this,Accounts.activeId(this));
+        State.startRunSession(this,checkOnly?"进度核对":"每日任务");
+        State.log(this,checkOnly?"开始检查今日进度":"开始扫描福利中心并执行任务");
+        State.notify(this,checkOnly?"正在检查进度，可从通知停止。":"正在完成每日任务，可从通知停止。",true);
+        OverlayNotice.showLiveConsole(this,checkOnly?"元宝助手 · 检查进度":"元宝助手 · 运行中",this::stopTasks);
+        new Thread(()->{
+            String reportTitle=checkOnly?"今日进度检查结果":"任务运行结果";
+            String reportReason="";
+            try{
+                PowerManager pm=getSystemService(PowerManager.class);
+                wake=pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK,"YuanbaoHelper:run");
+                wake.acquire(15*60*1000L);
+                bringYuanbaoForward();
+                Engine.Summary summary=new Engine(this).run(checkOnly);
+                if(automatic&&!checkOnly&&summary.failed==0)State.prefs(this).edit().putString("auto_done",State.day()).apply();
+                if(checkOnly){
+                    reportReason="已完成福利中心扫描与进度核对。";
+                }else if(summary.failed==0){
+                    reportReason="今日上架任务已全部核验完成。";
+                }else{
+                    reportTitle="任务运行完成（部分未完成）";
+                    reportReason="其余任务已尽力完成，有 "+summary.failed+" 项未完成，可点“运行”补跑。";
+                }
+                State.log(this,reportReason);
+            }catch(Engine.Locked e){
+                if(automatic)State.prefs(this).edit().putString("pending",State.day()).putBoolean("pending_check",checkOnly).apply();
+                reportTitle="任务等待解锁";reportReason="手机锁屏，已暂停；解锁后可继续。";
+                State.log(this,reportReason);
+            }catch(Exception e){
+                Throwable cause=e;while((cause instanceof ExecutionException||cause instanceof CompletionException)&&cause.getCause()!=null)cause=cause.getCause();
+                reportReason=cancelled?"你已停止本次运行。":(cause.getMessage()==null?cause.getClass().getSimpleName():cause.getMessage());
+                reportTitle=cancelled?"运行已停止":"任务运行出错";
+                State.log(this,reportReason);
+            }finally{
+                OverlayNotice.dismiss(this);
+                try{if(wake!=null&&wake.isHeld())wake.release();}catch(RuntimeException ignored){}
+                wake=null;running=false;
+                State.publishReport(this,reportTitle,reportReason);
+            }
+        },"yuanbao-tasks").start();
+    }
+    void stopTasks(){cancelled=true;State.prefs(this).edit().remove("pending").apply();OverlayNotice.dismiss(this);}
+
+    synchronized void startRecordCurrentAccount(){
+        if(running){State.log(this,"已有任务运行中");return;}
+        if(!State.unlocked(this)){State.publishReport(this,"等待解锁","请先解锁屏幕再录入账号。");return;}
+        running=true;cancelled=false;checking=true;
+        State.prefs(this).edit().putBoolean("report_pending",false).apply();
+        State.startRunSession(this,"录入当前账号");
+        State.log(this,"开始识别并录入当前元宝账号");
+        State.notify(this,"正在识别当前元宝账号的头像与登录方式…",true);
+        OverlayNotice.showLiveConsole(this,"元宝助手 · 录入账号",this::stopTasks);
+        new Thread(()->{
+            String title="账号录入结果",reason="";
+            try{
+                PowerManager pm=getSystemService(PowerManager.class);
+                wake=pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK,"YuanbaoHelper:record");
+                wake.acquire(3*60*1000L);
+                bringYuanbaoForward();
+                Engine engine=new Engine(this);
+                engine.syncCurrentAccount("");
+                String active=Accounts.activeId(this);
+                Accounts.Profile p=Accounts.get(this,active);
+                if(p!=null){
+                    try{
+                        engine.center(false);
+                        engine.scrollWelfareToTop();
+                        Ui top=engine.waitPage(4000);
+                        if(top!=null){
+                            int pts=top.readPoints(engine.metrics().heightPixels);
+                            if(pts>=0)State.setLastPoints(this,pts);
+                        }
+                    }catch(Exception ignored){}
+                    reason="已录入 "+p.providerLabel()+" 账号「"+p.nickname+"」。";
+                }else{
+                    title="暂未录入账号";
+                    reason="未能确认当前账号的微信/QQ登录方式，请确认元宝已登录后重试。";
+                }
+            }catch(Exception e){
+                reason=cancelled?"你已停止本次录入。":(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
+                title=cancelled?"录入已停止":"录入出错";
+            }finally{
+                OverlayNotice.dismiss(this);
+                try{if(wake!=null&&wake.isHeld())wake.release();}catch(RuntimeException ignored){}
+                wake=null;running=false;checking=false;
+                State.publishReport(this,title,reason);
+            }
+        },"yuanbao-record").start();
+    }
+
+    synchronized void startSwitchAndRecord(String targetProvider){
+        if(running){State.log(this,"已有任务运行中");return;}
+        if(!State.unlocked(this)){State.publishReport(this,"等待解锁","请先解锁屏幕再切换账号。");return;}
+        running=true;cancelled=false;checking=true;
+        State.prefs(this).edit().putBoolean("report_pending",false).apply();
+        String label=Accounts.providerLabel(targetProvider);
+        State.startRunSession(this,"切换账号 · "+label);
+        State.log(this,"手动触发切号录入：目标 "+label);
+        State.notify(this,"正在切换至 "+label+" 账号并录入档案…",true);
+        OverlayNotice.showLiveConsole(this,"元宝助手 · 切换"+label,this::stopTasks);
+        new Thread(()->{
+            String title="账号切换结果",reason="";
+            try{
+                PowerManager pm=getSystemService(PowerManager.class);
+                wake=pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK,"YuanbaoHelper:switch");
+                wake.acquire(5*60*1000L);
+                bringYuanbaoForward();
+                Engine engine=new Engine(this);
+                boolean ok=engine.switchToAccount(targetProvider);
+                if(ok){
+                    engine.syncCurrentAccount(targetProvider);
+                    engine.center(false);
+                    engine.scrollWelfareToTop();
+                    Ui top=engine.waitPage(4000);
+                    if(top!=null){
+                        int pts=top.readPoints(engine.metrics().heightPixels);
+                        if(pts>=0)State.setLastPoints(this,pts);
+                    }
+                    Accounts.Profile p=Accounts.get(this,targetProvider);
+                    reason=p!=null?("已成功切换并录入 "+p.providerLabel()+" 账号「"+p.nickname+"」。"):"已切换至 "+label+" 账号。";
+                }else{
+                    title="账号切换未完成";
+                    reason="未能完成切换至 "+label+"，可查看运行记录。";
+                }
+            }catch(Exception e){
+                reason=cancelled?"你已停止本次切号。":(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
+                title=cancelled?"切号已停止":"切号出错";
+            }finally{
+                OverlayNotice.dismiss(this);
+                try{if(wake!=null&&wake.isHeld())wake.release();}catch(RuntimeException ignored){}
+                wake=null;running=false;checking=false;
+                State.publishReport(this,title,reason);
+            }
+        },"yuanbao-switch").start();
+    }
+
+    /** Captures a cropped region of the screen (e.g. sidebar avatar) and saves it as a local PNG. */
+    boolean captureRegionToFile(android.graphics.Rect rect,java.io.File outFile)throws Exception{
+        if(Build.VERSION.SDK_INT<30||rect==null||rect.width()<10||rect.height()<10)return false;
+        long since=SystemClock.uptimeMillis()-lastRewardShot;
+        if(since<1150)Thread.sleep(1150-since);
+        lastRewardShot=SystemClock.uptimeMillis();
+        CountDownLatch done=new CountDownLatch(1);
+        boolean[] saved={false};
+        onMain(()->{takeScreenshot(0,getMainExecutor(),new TakeScreenshotCallback(){
+            @Override public void onSuccess(ScreenshotResult result){
+                Bitmap hw=null,sw=null,crop=null;
+                try{
+                    hw=Bitmap.wrapHardwareBuffer(result.getHardwareBuffer(),result.getColorSpace());
+                    if(hw!=null){
+                        sw=hw.copy(Bitmap.Config.ARGB_8888,false);
+                        if(sw!=null){
+                            int l=Math.max(0,Math.min(sw.getWidth()-1,rect.left));
+                            int t=Math.max(0,Math.min(sw.getHeight()-1,rect.top));
+                            int w=Math.max(1,Math.min(sw.getWidth()-l,rect.width()));
+                            int h=Math.max(1,Math.min(sw.getHeight()-t,rect.height()));
+                            crop=Bitmap.createBitmap(sw,l,t,w,h);
+                            try(java.io.FileOutputStream fos=new java.io.FileOutputStream(outFile)){
+                                saved[0]=crop.compress(Bitmap.CompressFormat.PNG,90,fos);
+                            }
+                        }
+                    }
+                }catch(Exception ignored){}
+                finally{
+                    if(crop!=null)crop.recycle();
+                    if(sw!=null)sw.recycle();
+                    if(hw!=null)hw.recycle();
+                    result.getHardwareBuffer().close();
+                    done.countDown();
+                }
+            }
+            @Override public void onFailure(int errorCode){done.countDown();}
+        });return null;});
+        done.await(3,TimeUnit.SECONDS);
+        return saved[0];
+    }
+    boolean rewardVisible()throws Exception{
+        if(Build.VERSION.SDK_INT<30)return false;
+        // Android 11 enforces a 1000ms minimum interval for AccessibilityService.takeScreenshot.
+        if(SystemClock.uptimeMillis()-lastRewardShot<1250)return lastRewardVisible;
+        lastRewardShot=SystemClock.uptimeMillis();
+        CountDownLatch done=new CountDownLatch(1);
+        boolean[] match={false};
+        boolean[] failed={false};
+        onMain(()->{takeScreenshot(0,getMainExecutor(),new TakeScreenshotCallback(){
+            @Override public void onSuccess(ScreenshotResult result){
+                Bitmap hardware=null,software=null;
+                try{
+                    hardware=Bitmap.wrapHardwareBuffer(result.getHardwareBuffer(),result.getColorSpace());
+                    if(hardware!=null){
+                        software=hardware.copy(Bitmap.Config.ARGB_8888,false);
+                        final Bitmap pixels=software;
+                        match[0]=pixels!=null&&RewardPattern.matches(pixels.getWidth(),pixels.getHeight(),pixels::getPixel);
+                    }
+                }catch(Exception ignored){}
+                finally{
+                    if(software!=null)software.recycle();
+                    if(hardware!=null)hardware.recycle();
+                    result.getHardwareBuffer().close();
+                    done.countDown();
+                }
+            }
+            @Override public void onFailure(int errorCode){failed[0]=true;done.countDown();}
+        });return null;});
+        done.await(3,TimeUnit.SECONDS);
+        if(!failed[0])lastRewardVisible=match[0];
+        return lastRewardVisible;
+    }
+    void clearRewardCache(){lastRewardVisible=false;}
+    <T>T onMain(Callable<T> action)throws Exception{
+        if(Looper.myLooper()==Looper.getMainLooper())return action.call();
+        FutureTask<T> f=new FutureTask<>(action);main.post(f);
+        try{return f.get(10,TimeUnit.SECONDS);}
+        catch(TimeoutException|InterruptedException e){f.cancel(false);main.removeCallbacks(f);throw e;}
+    }
+    boolean tryGesture(float x1,float y1,float x2,float y2,long duration)throws Exception{
+        CountDownLatch latch=new CountDownLatch(1);boolean[] ok={false};
+        onMain(()->{
+            Path path=new Path();path.moveTo(x1,y1);if(x1!=x2||y1!=y2)path.lineTo(x2,y2);
+            GestureDescription gd=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path,0,duration)).build();
+            if(!dispatchGesture(gd,new GestureResultCallback(){
+                @Override public void onCompleted(GestureDescription d){ok[0]=true;latch.countDown();}
+                @Override public void onCancelled(GestureDescription d){latch.countDown();}
+            },null))latch.countDown();return null;
+        });
+        return latch.await(5,TimeUnit.SECONDS)&&ok[0];
+    }
+    void gesture(float x1,float y1,float x2,float y2,long duration)throws Exception{
+        if(tryGesture(x1,y1,x2,y2,duration))return;
+        Thread.sleep(300);
+        if(tryGesture(x1,y1,x2,y2,duration))return;
+        State.log(this,"手势未能完成，继续尝试后续恢复");
+    }
+}
