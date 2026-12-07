@@ -24,6 +24,8 @@ final class Engine {
     private final TaskService service;
     private final long deadline=System.currentTimeMillis()+14*60*1000L;
     private String lastTemplateTitle="";
+    private boolean awaitingExternalAuth=false;
+    private long lastBringForwardMs=0;
 
     Engine(TaskService s){service=s;}
 
@@ -86,13 +88,46 @@ final class Engine {
 
     Ui waitPage(long timeout)throws Exception{
         long end=System.currentTimeMillis()+timeout;
+        long nullSince=0;
         do{
-            if(dismissOverlays())continue;
+            if(dismissOverlays()){nullSince=0;continue;}
             Ui u=read();
-            if(u!=null&&!u.loading())return u;
+            if(u!=null){
+                nullSince=0;
+                if(!u.loading())return u;
+            }else if(!awaitingExternalAuth){
+                long now=System.currentTimeMillis();
+                if(nullSince==0)nullSince=now;
+                if(now-nullSince>=5000&&now-lastBringForwardMs>=5500){
+                    lastBringForwardMs=now;
+                    nullSince=now;
+                    State.log(service,"全局自愈：已离开元宝超过 5 秒，自动拉回元宝前台");
+                    service.bringYuanbaoForward();
+                    sleep(1600);
+                    continue;
+                }
+            }
             sleep(400);
         }while(System.currentTimeMillis()<end);
         return read();
+    }
+
+    /** Safely backs out of any stuck sub-page or external app back to Yuanbao home / welfare center. */
+    void recoverToHome()throws Exception{
+        State.log(service,"异常自救：尝试退出当前卡住页面并返回元宝主页");
+        for(int i=0;i<7;i++){
+            check();
+            if(dismissOverlays())continue;
+            Ui u=read();
+            if(u==null){
+                service.bringYuanbaoForward();
+                lastBringForwardMs=System.currentTimeMillis();
+                sleep(1800);
+                continue;
+            }
+            if(u.chatReady()||u.welfare())return;
+            pressBack();
+        }
     }
 
     void tap(Ui.Node n)throws Exception{tapNode(n,.5f,true);}
@@ -525,27 +560,43 @@ final class Engine {
             }
 
             State.log(service,tag+"匹配到技能并开始执行："+name);
-            try{
-                boolean ok="daily".equals(id)?runDaily():runCounted(id,info);
-                if(ok){
+            boolean taskFinished=false;
+            String lastErrMsg="";
+            for(int retry=0;retry<2;retry++){
+                if(retry==1){
+                    State.log(service,tag+name+" 首次遇阻，已回主页恢复并自动重试（第 2 次）");
+                    try{recoverToHome();center(false);}catch(Exception ignored){}
+                }
+                try{
+                    boolean ok="daily".equals(id)?runDaily():runCounted(id,info);
+                    if(ok){
+                        status(id,name+"：已完成");
+                        summary.completed++;
+                        doneCount++;
+                        taskFinished=true;
+                        break;
+                    }
+                    lastErrMsg="本轮未完全完成";
+                }catch(Locked e){
+                    throw e;
+                }catch(Exception e){
+                    if(service.cancelled)throw e;
+                    lastErrMsg=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
+                    State.log(service,tag+name+" 遇到异常（第"+(retry+1)+"次）："+lastErrMsg);
+                }
+            }
+            if(!taskFinished){
+                int[] latest=null;
+                try{recoverToHome();latest=locateProgress(id);}catch(Exception ignored){}
+                if(latest!=null&&latest[0]>=latest[1]){
                     status(id,name+"：已完成");
                     summary.completed++;
                     doneCount++;
                 }else{
-                    int[] latest=locateProgress(id);
-                    String prog=latest!=null?format(latest[0],latest[1]):"未确认";
-                    status(id,name+"："+prog+"（本轮未完全完成）");
+                    String detail=latest!=null?format(latest[0],latest[1])+"（"+lastErrMsg+"）":lastErrMsg;
+                    status(id,name+"：未完成（"+detail+"）");
                     summary.failed++;
                 }
-            }catch(Locked e){
-                throw e;
-            }catch(Exception e){
-                if(service.cancelled)throw e;
-                String msg=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
-                State.log(service,tag+name+" 遇到异常，跳过继续下一项："+msg);
-                status(id,name+"：未完成（"+msg+"）");
-                summary.failed++;
-                try{center(false);}catch(Exception ignored){}
             }
         }
         if(!acct.isEmpty()){
@@ -1549,6 +1600,7 @@ final class Engine {
         String expectedNick=expected!=null?expected.nickname:"";
         boolean overlayShown=false;
         long authEnd=System.currentTimeMillis()+90000;
+        awaitingExternalAuth=true;
         try{
             while(System.currentTimeMillis()<authEnd){
                 check();
@@ -1590,6 +1642,7 @@ final class Engine {
                 sleep(650);
             }
         }finally{
+            awaitingExternalAuth=false;
             if(overlayShown)OverlayNotice.clearAlert();
         }
         State.log(service,"切号超时：未能在规定时间内完成登录");
