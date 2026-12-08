@@ -10,7 +10,7 @@ final class Schedule {
         AlarmManager alarm=c.getSystemService(AlarmManager.class);
         PendingIntent pi=PendingIntent.getBroadcast(c,3,new Intent(c,TaskReceiver.class).setAction(TaskReceiver.DAILY),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         alarm.cancel(pi);
-        if(!State.prefs(c).getBoolean("auto",true))return;
+        if(!State.prefs(c).getBoolean("auto",false))return;
         long when=Rules.next(Calendar.getInstance(),State.prefs(c).getInt("hour",9),State.prefs(c).getInt("minute",0));
         setAlarm(c,when,pi);State.prefs(c).edit().putLong("next",when).apply();
     }
@@ -22,14 +22,14 @@ final class Schedule {
         }catch(SecurityException e){am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,when,pi);}
     }
     static void due(Context c){
-        if(!State.prefs(c).getBoolean("auto",true))return;
+        if(!State.prefs(c).getBoolean("auto",false))return;
         Schedule.set(c);
         if(State.day().equals(State.prefs(c).getString("auto_done",""))){State.publishReport(c,"今日定时任务已完成","跳过当天重复触发，以下是最近核验的任务状态。");return;}
         State.prefs(c).edit().putString("pending",State.day()).putBoolean("pending_check",false).apply();
         State.log(c,"每日定时已触发");resume(c);
     }
     static void resume(Context c){
-        if(!State.prefs(c).getBoolean("auto",true))return;
+        if(!State.prefs(c).getBoolean("auto",false))return;
         if(!State.day().equals(State.prefs(c).getString("pending","")))return;
         if(TaskService.current!=null&&State.unlocked(c))TaskService.current.startTasks(State.prefs(c).getBoolean("pending_check",false),true);
         else State.publishReport(c,"今日任务待运行",TaskService.current==null?"无障碍服务未连接，请在系统设置中恢复后继续。":"手机处于锁屏状态，解锁后补跑。");

@@ -21,7 +21,7 @@ import java.util.*;
 
 public class MainActivity extends Activity {
     private static final int INK=0xFF102E36, SUB=0xFF3A5E68;
-    private static final int CARD_NONE=-1, CARD_YUANBAO=0, CARD_SYSTEM=1, CARD_REDEEM=2, CARD_LOG=3;
+    private static final int CARD_NONE=-1, CARD_YUANBAO=0, CARD_REDEEM=1, CARD_LOG=2, CARD_SCHEDULE=3, CARD_SYSTEM=4;
     private static final int TAB_HOME=0, TAB_MINE=1;
 
     private Typeface cnFont,cnBoldFont,numFont;
@@ -36,12 +36,12 @@ public class MainActivity extends Activity {
     private TextView navHomeTv,navMineTv;
     private AeroUi.GlassDrawable navHomeBg,navMineBg;
 
-    // Tab 0: Deck (home floating 4-card stack)
+    // Tab 0: Deck (home floating 5-card maglev stack)
     private ScrollView deckScroll;
     private LinearLayout deckBody;
     private TextView greetingTv,dateTv,activeAcctBadge;
     private AeroUi.LedStatusPill statusPill;
-    private final View[] deckCards=new View[4];
+    private final View[] deckCards=new View[5];
 
     // Deck Card 0: Yuanbao Hero
     private AeroUi.AeroGaugeView deckGauge;
@@ -49,16 +49,19 @@ public class MainActivity extends Activity {
     private AeroUi.GelButton deckRunBtn;
     private TextView deckHeroSub;
 
-    // Deck Card 1: System & Schedule
-    private TextView deckClockTv,deckSysSub;
-    private AeroUi.MechanicalSwitch deckAutoSwitch;
-
-    // Deck Card 2: Points Redeem
+    // Deck Card 1: Points Redeem
     private TextView deckRedeemSub,deckPointsBadge;
     private AeroUi.MechanicalSwitch deckRedeemSwitch;
 
-    // Deck Card 3: Run Logs
+    // Deck Card 2: Run Logs
     private TextView deckLogPreview;
+
+    // Deck Card 3: Daily Schedule
+    private TextView deckClockTv,deckSchedSub;
+    private AeroUi.MechanicalSwitch deckAutoSwitch;
+
+    // Deck Card 4: System & Permissions
+    private TextView deckSysSub,deckSysBadge;
 
     // Tab 1: Mine (local 0 -> 1 -> 2 account slots console)
     private ScrollView mineScroll;
@@ -129,15 +132,11 @@ public class MainActivity extends Activity {
         deckScroll.addView(deckBody);
         root.addView(deckScroll,new FrameLayout.LayoutParams(-1,-1));
 
-        int cardGap=getResources().getConfiguration().screenHeightDp<700?10:22;
+        int cardGap=getResources().getConfiguration().screenHeightDp<700?12:18;
         buildDeckHeader();
         addGap(deckBody,cardGap);
         deckCards[CARD_YUANBAO]=buildHeroDeckCard();
         deckBody.addView(deckCards[CARD_YUANBAO],new LinearLayout.LayoutParams(-1,-2));
-        addGap(deckBody,cardGap);
-
-        deckCards[CARD_SYSTEM]=buildSystemDeckCard();
-        deckBody.addView(deckCards[CARD_SYSTEM],new LinearLayout.LayoutParams(-1,-2));
         addGap(deckBody,cardGap);
 
         deckCards[CARD_REDEEM]=buildRedeemDeckCard();
@@ -146,8 +145,17 @@ public class MainActivity extends Activity {
 
         deckCards[CARD_LOG]=buildLogDeckCard();
         deckBody.addView(deckCards[CARD_LOG],new LinearLayout.LayoutParams(-1,-2));
+        addGap(deckBody,cardGap);
+
+        deckCards[CARD_SCHEDULE]=buildScheduleDeckCard();
+        deckBody.addView(deckCards[CARD_SCHEDULE],new LinearLayout.LayoutParams(-1,-2));
+        addGap(deckBody,cardGap);
+
+        deckCards[CARD_SYSTEM]=buildSystemDeckCard();
+        deckBody.addView(deckCards[CARD_SYSTEM],new LinearLayout.LayoutParams(-1,-2));
 
         deckScroll.getViewTreeObserver().addOnScrollChangedListener(this::applyDeckDepth);
+        deckScroll.post(this::applyDeckDepth);
 
         // Tab 1: Mine (Accounts Console)
         buildMineTab();
@@ -168,9 +176,9 @@ public class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v,insets)->{
             topInset=insets.getSystemWindowInsetTop();
             bottomInset=insets.getSystemWindowInsetBottom();
-            deckBody.setPadding(dp(18),dp(12)+topInset,dp(18),dp(100)+bottomInset);
-            mineBody.setPadding(dp(18),dp(12)+topInset,dp(18),dp(100)+bottomInset);
-            bottomNavWrap.setPadding(dp(44),dp(6),dp(44),dp(12)+bottomInset);
+            deckBody.setPadding(dp(18),dp(12)+topInset,dp(18),dp(106)+bottomInset);
+            mineBody.setPadding(dp(18),dp(12)+topInset,dp(18),dp(106)+bottomInset);
+            bottomNavWrap.setPadding(dp(26),dp(6),dp(26),dp(12)+bottomInset);
             detailOverlay.setPadding(dp(12),dp(10)+topInset,dp(12),dp(10)+bottomInset);
             return insets;
         });
@@ -190,8 +198,9 @@ public class MainActivity extends Activity {
 
     private void buildBottomNav(){
         bottomNavWrap=new LinearLayout(this);
+        bottomNavWrap.setOrientation(LinearLayout.HORIZONTAL);
         bottomNavWrap.setGravity(Gravity.CENTER);
-        bottomNavWrap.setPadding(dp(44),dp(6),dp(44),dp(14));
+        bottomNavWrap.setPadding(dp(26),dp(6),dp(26),dp(14));
 
         LinearLayout pill=new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
@@ -201,7 +210,7 @@ public class MainActivity extends Activity {
 
         navHomeTv=tv("主页",14.5f,INK,cnFont,true);
         navHomeTv.setGravity(Gravity.CENTER);
-        navHomeTv.setPadding(dp(26),dp(9),dp(26),dp(9));
+        navHomeTv.setPadding(dp(22),dp(9),dp(22),dp(9));
         navHomeBg=new AeroUi.GlassDrawable(dp(20),true);
         navHomeTv.setBackground(navHomeBg);
         navHomeTv.setOnClickListener(v->switchTab(TAB_HOME));
@@ -211,12 +220,21 @@ public class MainActivity extends Activity {
 
         navMineTv=tv("我的",14.5f,SUB,cnFont,true);
         navMineTv.setGravity(Gravity.CENTER);
-        navMineTv.setPadding(dp(26),dp(9),dp(26),dp(9));
+        navMineTv.setPadding(dp(22),dp(9),dp(22),dp(9));
         navMineBg=new AeroUi.GlassDrawable(dp(20),true);
         navMineTv.setOnClickListener(v->switchTab(TAB_MINE));
         pill.addView(navMineTv,new LinearLayout.LayoutParams(0,-2,1));
 
-        bottomNavWrap.addView(pill,new LinearLayout.LayoutParams(-1,-2));
+        bottomNavWrap.addView(pill,new LinearLayout.LayoutParams(0,-2,1));
+        bottomNavWrap.addView(hSpace(10));
+
+        // 3rd floating glass bubble: FAQ (?)
+        TextView faqBubble=tv("?",19f,INK,numFont,true);
+        faqBubble.setGravity(Gravity.CENTER);
+        faqBubble.setBackground(new AeroUi.GlassDrawable(dp(24),false).setDense(true));
+        faqBubble.setContentDescription("常见问题");
+        faqBubble.setOnClickListener(v->showFaqDialog());
+        bottomNavWrap.addView(faqBubble,new LinearLayout.LayoutParams(dp(48),dp(48)));
     }
 
     private void switchTab(int tab){
@@ -310,7 +328,7 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private View buildSystemDeckCard(){
+    private View buildScheduleDeckCard(){
         LinearLayout card=new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
@@ -319,10 +337,10 @@ public class MainActivity extends Activity {
 
         LinearLayout left=new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
-        left.addView(tv("系统与定时",17.5f,INK,cnFont,true));
+        left.addView(tv("定时任务",17.5f,INK,cnFont,true));
         addGap(left,5);
-        deckSysSub=tv("每日自动执行",12.5f,SUB,cnFont,false);
-        left.addView(deckSysSub);
+        deckSchedSub=tv("默认关闭 · 手动运行",12.5f,SUB,cnFont,false);
+        left.addView(deckSchedSub);
         card.addView(left,new LinearLayout.LayoutParams(0,-2,1));
 
         deckClockTv=tv("09:00",19f,INK,numFont,true);
@@ -333,13 +351,38 @@ public class MainActivity extends Activity {
         card.addView(deckClockTv,new LinearLayout.LayoutParams(-2,-2));
         card.addView(hSpace(12));
 
-        boolean autoOn=State.prefs(this).getBoolean("auto",true);
+        boolean autoOn=State.prefs(this).getBoolean("auto",false);
         deckAutoSwitch=new AeroUi.MechanicalSwitch(this,autoOn);
         deckAutoSwitch.setOnToggle(on->{
             State.prefs(this).edit().putBoolean("auto",on).remove("pending").apply();
             Schedule.set(this);update();
         });
         card.addView(deckAutoSwitch,new LinearLayout.LayoutParams(dp(60),dp(32)));
+
+        card.setOnClickListener(v->expandCard(CARD_SCHEDULE,card));
+        return card;
+    }
+
+    private View buildSystemDeckCard(){
+        LinearLayout card=new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(18),dp(20),dp(16),dp(20));
+        card.setBackground(new AeroUi.GlassDrawable(dp(22),false));
+
+        LinearLayout left=new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.addView(tv("系统权限",17.5f,INK,cnFont,true));
+        addGap(left,5);
+        deckSysSub=tv("无障碍 / 省电白名单 / 悬浮窗与更新",12.5f,SUB,cnFont,false);
+        left.addView(deckSysSub);
+        card.addView(left,new LinearLayout.LayoutParams(0,-2,1));
+        card.addView(hSpace(10));
+
+        deckSysBadge=tv("v"+Updater.currentVersion(this),11.5f,SUB,numFont,true);
+        deckSysBadge.setPadding(dp(10),dp(4),dp(10),dp(4));
+        deckSysBadge.setBackground(new AeroUi.GlassDrawable(dp(10),true));
+        card.addView(deckSysBadge);
 
         card.setOnClickListener(v->expandCard(CARD_SYSTEM,card));
         return card;
@@ -415,14 +458,19 @@ public class MainActivity extends Activity {
         int scrollY=deckScroll.getScrollY();
         int viewH=deckScroll.getHeight();
         if(viewH<=0)return;
-        float center=scrollY+viewH*0.42f;
+        float center=scrollY+viewH*0.40f;
         for(View c:deckCards){
             if(c==null)continue;
             float cardCenter=c.getTop()+c.getHeight()*0.5f;
-            float norm=Math.min(1f,Math.abs(cardCenter-center)/(viewH*0.85f));
-            float scale=1f-norm*0.025f;
+            float dist=cardCenter-center;
+            float norm=Math.min(1f,Math.abs(dist)/(viewH*0.78f));
+            float scale=1f-norm*0.048f;
+            float alpha=1f-norm*0.14f;
             c.setScaleX(scale);
             c.setScaleY(scale);
+            c.setAlpha(alpha);
+            c.setTranslationY(-dist*0.018f);
+            if(Build.VERSION.SDK_INT>=21)c.setElevation(dp(2)+(1f-norm)*dp(6));
         }
     }
 
@@ -856,9 +904,14 @@ public class MainActivity extends Activity {
             detailTitleTv.setText("元宝助手");
             detailBadgeTv.setVisibility(View.GONE);
             detailContentHost.addView(buildYuanbaoWorkspace(),new LinearLayout.LayoutParams(-1,-1));
-        }else if(cardId==CARD_SYSTEM){
-            detailTitleTv.setText("系统与定时");
+        }else if(cardId==CARD_SCHEDULE){
+            detailTitleTv.setText("定时任务");
             detailBadgeTv.setVisibility(View.GONE);
+            detailContentHost.addView(buildScheduleWorkspace(),new LinearLayout.LayoutParams(-1,-1));
+        }else if(cardId==CARD_SYSTEM){
+            detailTitleTv.setText("系统权限");
+            detailBadgeTv.setText("v"+Updater.currentVersion(this));
+            detailBadgeTv.setVisibility(View.VISIBLE);
             detailContentHost.addView(buildSystemWorkspace(),new LinearLayout.LayoutParams(-1,-1));
         }else if(cardId==CARD_REDEEM){
             detailTitleTv.setText("积分兑换");
@@ -1060,9 +1113,9 @@ public class MainActivity extends Activity {
         return tile;
     }
 
-    // ==================== Workspace 1: System & Schedule ====================
+    // ==================== Workspace: Schedule ====================
 
-    private View buildSystemWorkspace(){
+    private View buildScheduleWorkspace(){
         ScrollView scroll=new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body=new LinearLayout(this);
@@ -1079,7 +1132,7 @@ public class MainActivity extends Activity {
         sLeft.setOrientation(LinearLayout.VERTICAL);
         sLeft.addView(tv("每日自动定时",16f,INK,cnFont,true));
         addGap(sLeft,4);
-        detailClockHint=tv("点击时间修改",12f,SUB,cnFont,false);
+        detailClockHint=tv("默认关闭 · 点击右侧开启",12f,SUB,cnFont,false);
         sLeft.addView(detailClockHint);
         sched.addView(sLeft,new LinearLayout.LayoutParams(0,-2,1));
 
@@ -1091,7 +1144,7 @@ public class MainActivity extends Activity {
         sched.addView(detailClockTv);
         sched.addView(hSpace(12));
 
-        detailAutoSwitch=new AeroUi.MechanicalSwitch(this,State.prefs(this).getBoolean("auto",true));
+        detailAutoSwitch=new AeroUi.MechanicalSwitch(this,State.prefs(this).getBoolean("auto",false));
         detailAutoSwitch.setOnToggle(on->{
             State.prefs(this).edit().putBoolean("auto",on).remove("pending").apply();
             Schedule.set(this);update();
@@ -1099,6 +1152,33 @@ public class MainActivity extends Activity {
         sched.addView(detailAutoSwitch,new LinearLayout.LayoutParams(dp(62),dp(34)));
         body.addView(sched,new LinearLayout.LayoutParams(-1,-2));
         addGap(body,14);
+
+        LinearLayout tipBox=new LinearLayout(this);
+        tipBox.setOrientation(LinearLayout.VERTICAL);
+        tipBox.setPadding(dp(15),dp(12),dp(15),dp(12));
+        tipBox.setBackground(new AeroUi.GlassDrawable(dp(16),true));
+        TextView tip=tv("如需稳定每日定时执行，请在最下方「系统权限」开启后台省电白名单；手机锁屏时会自动暂缓，解锁后补跑。",12.5f,SUB,cnFont,false);
+        tip.setLineSpacing(dp(3),1f);
+        tipBox.addView(tip);
+        body.addView(tipBox,new LinearLayout.LayoutParams(-1,-2));
+        addGap(body,14);
+
+        AeroUi.GelButton testBtn=new AeroUi.GelButton(this,"30 秒定时自检测试",AeroUi.GelButton.STYLE_SILVER,cnFont).setTextSp(14f);
+        testBtn.setOnClickListener(v->triggerTestAlarm());
+        body.addView(testBtn,new LinearLayout.LayoutParams(-1,dp(44)));
+
+        scroll.addView(body,new FrameLayout.LayoutParams(-1,-2));
+        return scroll;
+    }
+
+    // ==================== Workspace: System Permissions & Updates ====================
+
+    private View buildSystemWorkspace(){
+        ScrollView scroll=new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout body=new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(2),dp(6),dp(2),dp(12));
 
         // 3-item Environment Health Card: Accessibility + Battery + Overlay
         LinearLayout envCard=new LinearLayout(this);
@@ -1122,11 +1202,6 @@ public class MainActivity extends Activity {
 
         body.addView(envCard,new LinearLayout.LayoutParams(-1,-2));
         addGap(body,14);
-
-        AeroUi.GelButton testBtn=new AeroUi.GelButton(this,"30 秒定时自检测试",AeroUi.GelButton.STYLE_SILVER,cnFont).setTextSp(14f);
-        testBtn.setOnClickListener(v->triggerTestAlarm());
-        body.addView(testBtn,new LinearLayout.LayoutParams(-1,dp(44)));
-        addGap(body,10);
 
         AeroUi.GelButton updateBtn=new AeroUi.GelButton(this,"检查更新（v"+Updater.currentVersion(this)+"）",AeroUi.GelButton.STYLE_SILVER,cnFont).setTextSp(14f);
         updateBtn.setOnClickListener(v->checkForUpdates(false));
@@ -1729,6 +1804,51 @@ public class MainActivity extends Activity {
         holder[0].show();
     }
 
+    private void showFaqDialog(){
+        ScrollView sv=new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout list=new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        String[][] items={
+            {"Q：跳转设置后，找不到「无障碍」在哪 / 开关是灰色的？",
+             "A：不同品牌手机对「无障碍」的叫法不一样（例如有的叫「辅助功能」「便捷辅助」「快捷与辅助」），本应用通常在里面的「已下载的应用 / 已安装的服务」里。如果遇到提示「受限制的设置」导致开关发灰，请到桌面长按本应用图标 → 应用信息 → 右上角三个点（或页面最底部）→ 开启「允许受限制的设置」后再回来开启。具体路径建议搜索一下自己手机型号的无障碍开启方法。"},
+            {"Q：定时任务没触发，或者运行时被后台杀掉？",
+             "A：请先在主页「定时任务」打开开关，再到最下方「系统权限」里把后台省电白名单设为「无限制」。小米/红米澎湃 OS 建议额外在应用信息 → 其他权限中打开「后台弹出界面」。"},
+            {"Q：遇到卡住或某机型识别异常，怎么反馈？",
+             "A：点击主页「运行记录 → 复制 → 复制最近一次运行记录」，把日志发给开发者或在 GitHub 提 Issue，就能快速定位并适配。"}
+        };
+        for(int i=0;i<items.length;i++){
+            if(i>0)addGap(list,10);
+            LinearLayout qa=new LinearLayout(this);
+            qa.setOrientation(LinearLayout.VERTICAL);
+            qa.setPadding(dp(14),dp(12),dp(14),dp(12));
+            qa.setBackground(new AeroUi.GlassDrawable(dp(14),true));
+            TextView qTv=tv(items[i][0],13.8f,INK,cnFont,true);
+            qTv.setLineSpacing(dp(2.5f),1f);
+            qa.addView(qTv);
+            addGap(qa,6);
+            TextView aTv=tv(items[i][1],12.5f,SUB,cnFont,false);
+            aTv.setLineSpacing(dp(3),1f);
+            qa.addView(aTv);
+            list.addView(qa,new LinearLayout.LayoutParams(-1,-2));
+        }
+        sv.addView(list,new FrameLayout.LayoutParams(-1,-2));
+
+        LinearLayout wrap=new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        int maxH=Math.round(getResources().getDisplayMetrics().heightPixels*0.52f);
+        wrap.addView(sv,new LinearLayout.LayoutParams(-1,maxH));
+
+        LinearLayout footer=new LinearLayout(this);
+        AeroUi.GelButton closeBtn=new AeroUi.GelButton(this,"我知道了",AeroUi.GelButton.STYLE_EMERALD,cnFont).setTextSp(14.5f);
+        footer.addView(closeBtn,new LinearLayout.LayoutParams(-1,dp(42)));
+
+        Dialog d=buildAeroDialog("常见问题（持续更新）","Q&A",wrap,footer);
+        closeBtn.setOnClickListener(v->d.dismiss());
+        d.show();
+    }
+
     private View healthRow(String name,String desc,boolean ok){
         LinearLayout row=new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
@@ -1834,10 +1954,16 @@ public class MainActivity extends Activity {
 
         int h=State.prefs(this).getInt("hour",9),m=State.prefs(this).getInt("minute",0);
         String timeStr=String.format(Locale.US,"%02d:%02d",h,m);
-        boolean autoOn=State.prefs(this).getBoolean("auto",true);
+        boolean autoOn=State.prefs(this).getBoolean("auto",false);
         if(deckClockTv!=null)deckClockTv.setText(timeStr);
         if(deckAutoSwitch!=null)deckAutoSwitch.setChecked(autoOn);
-        if(deckSysSub!=null)deckSysSub.setText(autoOn?"每日自动执行":"手动触发模式");
+        if(deckSchedSub!=null)deckSchedSub.setText(autoOn?"每日自动执行":"默认关闭 · 手动运行");
+        if(deckSysSub!=null){
+            if(healthy)deckSysSub.setText("权限就绪 · 点击检查更新或调整设置");
+            else if(!connected)deckSysSub.setText("无障碍未开启 · 点击前往配置");
+            else if(!batOk)deckSysSub.setText("省电白名单未放行 · 点击前往配置");
+            else deckSysSub.setText("悬浮窗未允许 · 点击前往配置");
+        }
         if(detailClockTv!=null)detailClockTv.setText(timeStr);
         if(detailAutoSwitch!=null)detailAutoSwitch.setChecked(autoOn);
         if(detailClockHint!=null)detailClockHint.setText(autoOn?"点击时间修改":"定时开关已关闭");
