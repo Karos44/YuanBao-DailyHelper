@@ -767,10 +767,12 @@ final class Engine {
                 }
                 if(candidates.isEmpty()&&u.contains("试试大家都在玩的模版")){
                     Ui.Node block=u.section("试试大家都在玩的模版");
+                    int rightSafe=dm.widthPixels-Math.round(12*dm.density);
                     for(Ui.Node n:u.nodes){
                         if(n.shown()&&Ui.inside(n,block)&&(n.clickable||"android.widget.Button".equals(n.cls))
                             &&n.rect.width()>Math.round(60*dm.density)&&n.rect.height()>Math.round(90*dm.density)
-                            &&n.rect.bottom<dm.heightPixels-Math.round(24*dm.density)){
+                            &&n.rect.centerX()>0&&n.rect.centerX()<rightSafe
+                            &&n.rect.bottom<dm.heightPixels-Math.round(16*dm.density)){
                             candidates.add(n);
                         }
                     }

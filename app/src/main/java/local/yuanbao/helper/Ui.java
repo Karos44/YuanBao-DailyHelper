@@ -185,10 +185,11 @@ final class Ui {
         Node best=null;int bestDist=Integer.MAX_VALUE;
         List<Node> asks=new ArrayList<>(findAll("去提问",false));
         asks.addAll(findAll("去提问",true));
+        int maxDist=funY<Integer.MAX_VALUE?Math.max(500,funY-dailyY):900;
         for(Node n:asks){
             if(n.rect.top>=funY)continue;
             int dist=Math.abs(n.rect.centerY()-dailyY);
-            if(dist<500&&dist<bestDist){best=n;bestDist=dist;}
+            if(dist<maxDist&&dist<bestDist){best=n;bestDist=dist;}
         }
         return best;
     }

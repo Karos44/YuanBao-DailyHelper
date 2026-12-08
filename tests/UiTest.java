@@ -93,6 +93,35 @@ public class UiTest {
         int[] dp=descOnly.progressForId("same_template");
         ok(dp!=null&&dp[0]==2&&dp[1]==3);
 
+        // High-DPI / large-font findDailyAskButton when vertical offset > 500px but above funY.
+        Ui hiDpiDaily=new Ui();
+        add(hiDpiDaily,"每日问元宝得积分","","android.widget.TextView",400);
+        Ui.Node hiAsk=add(hiDpiDaily,"去提问","","android.widget.TextView",960);
+        add(hiDpiDaily,"做同款模版得积分","","android.widget.TextView",1350);
+        ok(hiDpiDaily.findDailyAskButton()==hiAsk);
+
+        // Compact 720x1280 dark-mode Exchange Mall vs Welfare Center mutual exclusion & card match.
+        Ui mall720=new Ui();
+        add(mall720,"全部商品","","android.widget.TextView",160);
+        add(mall720,"我的积分","","android.widget.TextView",200);
+        Ui.Node qqTitle=new Ui.Node();qqTitle.text="QQ超级会员1天卡";qqTitle.desc="";qqTitle.cls="android.widget.TextView";qqTitle.enabled=qqTitle.visible=true;
+        qqTitle.rect=new Rect(400,680,660,735);mall720.nodes.add(qqTitle);
+        Ui.Node qqBtn=new Ui.Node();qqBtn.text="兑换";qqBtn.desc="";qqBtn.cls="android.widget.TextView";qqBtn.enabled=qqBtn.visible=qqBtn.clickable=true;
+        qqBtn.rect=new Rect(428,752,628,816);mall720.nodes.add(qqBtn);
+        ok(mall720.mallPage());
+        ok(!mall720.welfare());
+        Ui.MallCardMatch match720=mall720.findMallCard("QQ超级会员1天卡",720,1280);
+        ok(match720!=null&&match720.actionNode==qqBtn);
+
+        // Android 15 System WebView 1080x2400 template detail page (real MuMu capture).
+        Ui tpl1080=new Ui();
+        Ui.Node tplTitle=new Ui.Node();tplTitle.text="中式蓝旗袍写真";tplTitle.desc="";tplTitle.cls="android.widget.TextView";tplTitle.enabled=tplTitle.visible=true;
+        tplTitle.rect=new Rect(88,160,420,220);tpl1080.nodes.add(tplTitle);
+        Ui.Node tplSend1080=new Ui.Node();tplSend1080.text="";tplSend1080.desc="";tplSend1080.cls="android.widget.Button";tplSend1080.enabled=tplSend1080.visible=tplSend1080.clickable=true;
+        tplSend1080.rect=new Rect(879,2218,1011,2350);tpl1080.nodes.add(tplSend1080);
+        ok(tpl1080.findTemplateSendButton(1080,2400)==tplSend1080);
+        ok("中式蓝旗袍写真".equals(tpl1080.templateTitle(2400)));
+
         System.out.println(checks+" UI self-healing & skill-discovery checks passed");
     }
 }

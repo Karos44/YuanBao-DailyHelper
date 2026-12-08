@@ -129,19 +129,20 @@ public class MainActivity extends Activity {
         deckScroll.addView(deckBody);
         root.addView(deckScroll,new FrameLayout.LayoutParams(-1,-1));
 
+        int cardGap=getResources().getConfiguration().screenHeightDp<700?10:22;
         buildDeckHeader();
-        addGap(deckBody,22);
+        addGap(deckBody,cardGap);
         deckCards[CARD_YUANBAO]=buildHeroDeckCard();
         deckBody.addView(deckCards[CARD_YUANBAO],new LinearLayout.LayoutParams(-1,-2));
-        addGap(deckBody,22);
+        addGap(deckBody,cardGap);
 
         deckCards[CARD_SYSTEM]=buildSystemDeckCard();
         deckBody.addView(deckCards[CARD_SYSTEM],new LinearLayout.LayoutParams(-1,-2));
-        addGap(deckBody,22);
+        addGap(deckBody,cardGap);
 
         deckCards[CARD_REDEEM]=buildRedeemDeckCard();
         deckBody.addView(deckCards[CARD_REDEEM],new LinearLayout.LayoutParams(-1,-2));
-        addGap(deckBody,22);
+        addGap(deckBody,cardGap);
 
         deckCards[CARD_LOG]=buildLogDeckCard();
         deckBody.addView(deckCards[CARD_LOG],new LinearLayout.LayoutParams(-1,-2));
@@ -167,8 +168,8 @@ public class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v,insets)->{
             topInset=insets.getSystemWindowInsetTop();
             bottomInset=insets.getSystemWindowInsetBottom();
-            deckBody.setPadding(dp(18),dp(14)+topInset,dp(18),dp(92)+bottomInset);
-            mineBody.setPadding(dp(18),dp(14)+topInset,dp(18),dp(92)+bottomInset);
+            deckBody.setPadding(dp(18),dp(12)+topInset,dp(18),dp(100)+bottomInset);
+            mineBody.setPadding(dp(18),dp(12)+topInset,dp(18),dp(100)+bottomInset);
             bottomNavWrap.setPadding(dp(44),dp(6),dp(44),dp(12)+bottomInset);
             detailOverlay.setPadding(dp(12),dp(10)+topInset,dp(12),dp(10)+bottomInset);
             return insets;
@@ -1205,10 +1206,10 @@ public class MainActivity extends Activity {
         searchWrap.setBackground(new AeroUi.GlassDrawable(dp(14),true));
 
         EditText searchInput=new EditText(this);
-        searchInput.setHint("搜索商品或应用（如 QQ、喜马拉雅、话费）");
+        searchInput.setHint("搜索商品（如 QQ、喜马拉雅、话费）");
         searchInput.setHintTextColor(0x883A5E68);
         searchInput.setTextColor(INK);
-        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP,13.5f);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP,13f);
         searchInput.setTypeface(cnFont);
         searchInput.setSingleLine(true);
         searchInput.setBackground(null);
