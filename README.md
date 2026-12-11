@@ -89,9 +89,14 @@ python test.py
 
 ---
 
+## 鸣谢
+
+- 感谢 [LINUX DO](https://linux.do/) 社区的支持与交流。
+
+---
+
 ## 开源协议与免责声明
 
-- 感谢并认可 [LINUX DO](https://linux.do/) 开源社区的交流与支持。
 - 本项目基于 [MIT License](LICENSE) 开源，内嵌开源字体 `Noto Sans SC` 遵循 SIL Open Font License 1.1。
 - 如在特定机型或元宝新版本上遇到界面适配问题，欢迎附带「运行记录 → 一键复制」日志提交 Issue 或 PR。
 - 本项目仅供个人学习 Android 无障碍服务与 UI 自动化技术之用，请遵守目标应用的用户协议与活动规则，因使用本项目产生的任何风险由使用者自行承担。
