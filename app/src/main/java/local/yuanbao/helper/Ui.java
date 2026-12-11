@@ -209,12 +209,33 @@ final class Ui {
         }
         return false;
     }
+    boolean minePage(){
+        return has("返回")&&(either("用户头像")!=null||contains("个人主页"));
+    }
+    boolean hasDrawerId(){
+        for(Node n:nodes)if(n.shown()&&n.id!=null&&(n.id.endsWith(":id/cv_drawer_container")||n.id.endsWith(":id/cv_drawer")))return true;
+        return false;
+    }
     boolean drawerOpen(){
+        if(minePage())return false;
+        if(hasDrawerId())return true;
         return either("福利中心")!=null
             &&(either("创建分组")!=null||either("成果空间")!=null||either("批量操作")!=null||(either("搜索")!=null&&either("抽屉页入口")==null));
     }
+    boolean visitorHome(){
+        if(contains("登录即可体验更多功能"))return true;
+        for(Node n:nodes)if(n.shown()&&n.id!=null&&(n.id.endsWith(":id/visitor_login_button")||n.id.endsWith(":id/tv_visitor_login_tips")))return true;
+        String nick=homeGreetingNickname();
+        return nick.startsWith("用户")&&has("登录");
+    }
+    boolean photoEditor(){
+        return has("智能P图")&&(has("精选")||contains("小番茄")||contains("胶片柔光")||contains("柔光特效")||contains("清透阳光"));
+    }
+    boolean writingMode(){
+        return contains("选择写作类型")||(has("AI写作")&&!welfare());
+    }
     boolean chatReady(){
-        if(drawerOpen()||either("抽屉页入口")==null)return false;
+        if(drawerOpen()||minePage()||visitorHome()||loginPage()||photoEditor()||either("抽屉页入口")==null)return false;
         for(Node n:nodes)if(n.shown()&&n.cls.equals("android.widget.EditText"))return true;
         return false;
     }
@@ -269,7 +290,7 @@ final class Ui {
     }
     Node findRewardCloseButton(){
         if(camera()||has("去使用")||has("立即兑换"))return null;
-        if((contains("新版本")&&contains("立即更新"))||contains("新功能")||contains("青少年模式")||contains("未成年人模式")){
+        if((contains("新版本")&&contains("立即更新"))||contains("新功能")||contains("青少年模式")||contains("未成年人模式")||contains("无水印保存功能")||contains("产物挪到这里")){
             for(String label:new String[]{"暂不更新","以后再说","下次再说","我知道了","知道了","跳过","关闭","取消","close"}){
                 Node btn=either(label);
                 if(btn!=null)return btn;
@@ -360,7 +381,7 @@ final class Ui {
     }
     List<int[]> counterValues(String key){
         List<int[]> values=new ArrayList<>();
-        for(Node n:nodes)if(Rules.normalized(n.text).contains(key)||Rules.normalized(n.desc).contains(key)){
+        for(Node n:nodes)if(n.shown()&&(Rules.normalized(n.text).contains(key)||Rules.normalized(n.desc).contains(key))){
             Node p=n;for(int level=0;p!=null&&level<6;level++,p=p.parent){
                 try{values.add(Rules.taskProgress(texts(p)));break;}catch(IllegalStateException ignored){}
             }
@@ -408,7 +429,8 @@ final class Ui {
                 }
             }
         }
-        // 2. Fallback: standalone points integer near top bar (welfare center or mall top header).
+        // 2. Fallback: standalone points integer near top bar only when header context is visible.
+        if(!(atWelfareTop()||(has("兑换商城")&&has("奖品记录"))||(mallPage()&&(contains("全部商品")||contains("我的积分")))))return -1;
         int best=-1;
         int bestTop=Integer.MAX_VALUE;
         for(Node n:nodes){
@@ -473,8 +495,8 @@ final class Ui {
         return res;
     }
     boolean loginPage(){
-        return (either("微信登录")!=null||either("QQ登录")!=null)
-            &&(contains("服务协议")||contains("隐私政策")||either("扫码登录")!=null||either("手机登录")!=null);
+        boolean hasAuthBtn=either("微信登录")!=null||either("QQ登录")!=null||either("手机登录")!=null||either("扫码登录")!=null;
+        return hasAuthBtn&&(contains("服务协议")||contains("隐私政策")||contains("登录后创建全新对话")||either("扫码登录")!=null||either("手机登录")!=null);
     }
     boolean settingsPage(){
         return has("设置")&&(contains("账号设置")||contains("退出登录")||contains("关于元宝"));

@@ -1247,6 +1247,7 @@ public class MainActivity extends Activity {
     // ==================== Workspace 2: Points Auto-Redeem ====================
 
     private View buildRedeemWorkspace(){
+        final String acctId=Accounts.activeId(this);
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(2),dp(4),dp(2),0);
@@ -1265,9 +1266,9 @@ public class MainActivity extends Activity {
         infoCol.addView(detailRedeemSummaryTv);
         topBar.addView(infoCol,new LinearLayout.LayoutParams(0,-2,1));
 
-        detailRedeemSwitch=new AeroUi.MechanicalSwitch(this,State.isAutoRedeemEnabled(this));
+        detailRedeemSwitch=new AeroUi.MechanicalSwitch(this,Accounts.isAutoRedeemFor(this,acctId));
         detailRedeemSwitch.setOnToggle(on->{
-            State.setAutoRedeemEnabled(this,on);
+            Accounts.setAutoRedeemFor(this,acctId,on);
             update();
         });
         topBar.addView(detailRedeemSwitch,new LinearLayout.LayoutParams(dp(60),dp(32)));
@@ -1303,7 +1304,7 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s){
                 mallQuery=s==null?"":s.toString().trim();
                 clearSearch.setVisibility(mallQuery.isEmpty()?View.GONE:View.VISIBLE);
-                populateMallList(mallListCol,Accounts.activeId(MainActivity.this),mallQuery);
+                populateMallList(mallListCol,acctId,mallQuery);
             }
         });
         root.addView(searchWrap,new LinearLayout.LayoutParams(-1,-2));
@@ -1316,7 +1317,7 @@ public class MainActivity extends Activity {
         mallListCol.setPadding(0,dp(2),0,dp(8));
         listScroll.addView(mallListCol,new FrameLayout.LayoutParams(-1,-2));
         root.addView(listScroll,new LinearLayout.LayoutParams(-1,0,1));
-        populateMallList(mallListCol,Accounts.activeId(this),mallQuery);
+        populateMallList(mallListCol,acctId,mallQuery);
 
         addGap(root,10);
 
@@ -1325,8 +1326,8 @@ public class MainActivity extends Activity {
         AeroUi.GelButton clearSelBtn=new AeroUi.GelButton(this,"清空已选",AeroUi.GelButton.STYLE_SILVER,cnFont).setTextSp(13.5f);
         AeroUi.GelButton confirmBtn=new AeroUi.GelButton(this,"确定",AeroUi.GelButton.STYLE_EMERALD,cnFont).setTextSp(15f);
         clearSelBtn.setOnClickListener(v->{
-            State.setRedeemItems(this,Collections.emptySet());
-            populateMallList(mallListCol,Accounts.activeId(this),mallQuery);
+            Accounts.setRedeemItemsFor(this,acctId,Collections.emptySet());
+            populateMallList(mallListCol,acctId,mallQuery);
             update();
         });
         confirmBtn.setOnClickListener(v->collapseCard());

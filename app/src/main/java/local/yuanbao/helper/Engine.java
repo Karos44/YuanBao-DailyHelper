@@ -223,7 +223,10 @@ final class Engine {
             if(after!=null&&!after.chatReady()&&beforeSig.equals(after.stableDescribe())){
                 DisplayMetrics dm=metrics();
                 Ui.Node backBtn=null;
-                for(String lbl:new String[]{"退出设置页面","返回","返回上一页","关闭"}){
+                String[] backLabels=after.accountSettingsPage()
+                    ?new String[]{"退出设置页面","返回","返回上一页","关闭","抽屉页入口"}
+                    :new String[]{"退出设置页面","返回","返回上一页","关闭"};
+                for(String lbl:backLabels){
                     backBtn=after.either(lbl);
                     if(backBtn!=null)break;
                 }
@@ -279,6 +282,19 @@ final class Engine {
                 lastPage=page;stuckCount=0;
             }else stuckCount++;
 
+            if(!awaitingExternalAuth&&(u.loginPage()||u.visitorHome())){
+                throw new IllegalStateException("元宝未登录或登录已失效，请先在元宝内完成登录");
+            }
+            if(u.contains("确认放弃当前对话")&&u.either("确认")!=null){
+                tap(u.either("确认"));continue;
+            }
+            if(u.contains("继续登录")&&u.either("坚持退出")!=null){
+                tap(u.either("坚持退出"));continue;
+            }
+            if(u.minePage()){
+                State.log(service,"页面恢复：退出「我的」页面");
+                pressBack();continue;
+            }
             if(u.mallPage()||u.orderDetailPage()){
                 State.log(service,"页面恢复：退出兑换商城/订单页，返回福利中心");
                 pressBack();continue;
@@ -287,7 +303,7 @@ final class Engine {
                 State.log(service,"页面恢复：退出设置页，返回侧边栏");
                 leaveSettings();continue;
             }
-            if(!u.chatReady()&&(u.camera()||u.contains("一次框选一道题")||u.has("智能P图")||service.lastActivity.endsWith("CameraCaptureActivity"))){
+            if(!u.chatReady()&&(u.camera()||u.contains("一次框选一道题")||u.photoEditor()||u.has("智能P图")||service.lastActivity.endsWith("CameraCaptureActivity"))){
                 State.log(service,"页面恢复：退出拍题/P图子页");
                 pressBack();continue;
             }
@@ -495,7 +511,7 @@ final class Engine {
                         first.skipped+=second.skipped;
                         first.failed+=second.failed;
                     }else{
-                        State.log(service,"自动切换至 "+Accounts.providerLabel(secondId)+" 未完成，保留当前账号");
+                        State.log(service,"自动切换至 "+Accounts.providerLabel(secondId)+" 未完成，已跳过第二账号");
                     }
                 }
             }
@@ -513,16 +529,25 @@ final class Engine {
             init=waitPage(18000);
         }
         if(init==null)throw new IllegalStateException("未读到元宝页面，请确认元宝已登录且未被系统拦截");
+        if(init.loginPage()||init.visitorHome()){
+            throw new IllegalStateException("元宝未登录或登录已失效，请先在元宝内完成登录");
+        }
 
-        // Zero-detour passive account sync: only match known nickname on current page or explicit hintProvider.
-        // Never detour into Settings during routine daily task runs!
+        // Fast passive account sync: match greeting nickname on current page, or sidebar nickname when 2 slots exist.
         if(hintProvider!=null&&!hintProvider.isEmpty()){
             Accounts.setActiveId(service,hintProvider);
         }else{
             String fastNick=init.homeGreetingNickname();
-            if(!fastNick.isEmpty()){
-                String known=Accounts.findSlotByNickname(service,fastNick);
-                if(!known.isEmpty())Accounts.setActiveId(service,known);
+            String matched=!fastNick.isEmpty()?Accounts.findSlotByNickname(service,fastNick):"";
+            if(!matched.isEmpty()){
+                Accounts.setActiveId(service,matched);
+            }else if(Accounts.slotIds(service).size()>=2){
+                Ui drawer=init.drawerOpen()?init:openSidebar();
+                if(drawer!=null){
+                    String sNick=drawer.findSidebarNickname(drawer.findSidebarAvatar(metrics().heightPixels));
+                    String sMatch=!sNick.isEmpty()?Accounts.findSlotByNickname(service,sNick):"";
+                    if(!sMatch.isEmpty())Accounts.setActiveId(service,sMatch);
+                }
             }
         }
 
@@ -1407,7 +1432,10 @@ final class Engine {
                 pressBack();
             }else{
                 Ui.Node backBtn=null;
-                for(String lbl:new String[]{"退出设置页面","返回","返回上一页","关闭"}){
+                String[] labels=u.accountSettingsPage()
+                    ?new String[]{"退出设置页面","返回","返回上一页","关闭","抽屉页入口"}
+                    :new String[]{"退出设置页面","返回","返回上一页","关闭"};
+                for(String lbl:labels){
                     backBtn=u.either(lbl);
                     if(backBtn!=null)break;
                 }
@@ -1567,12 +1595,18 @@ final class Engine {
             sleep(350);
         }
 
-        // Wait for Login page
+        // Wait for Login page (tap guest "登录" if logout landed on visitor home)
         Ui login=null;
         long lEnd=System.currentTimeMillis()+12000;
         while(System.currentTimeMillis()<lEnd){
             Ui u=waitPage(3000);
-            if(u!=null&&u.loginPage()){login=u;break;}
+            if(u!=null){
+                if(u.loginPage()){login=u;break;}
+                if(u.visitorHome()){
+                    Ui.Node loginNow=u.either("登录");
+                    if(loginNow!=null)tap(loginNow);
+                }
+            }
             sleep(450);
         }
         if(login==null){State.log(service,"切号失败：未能进入元宝登录页");return false;}
@@ -1612,6 +1646,12 @@ final class Engine {
                     dismissOverlays();
                     Ui u=read();
                     if(u!=null&&(u.chatReady()||u.welfare()||u.drawerOpen())){
+                        String nick=u.homeGreetingNickname();
+                        String matched=!nick.isEmpty()?Accounts.findSlotByNickname(service,nick):"";
+                        if(!matched.isEmpty()&&!matched.equals(targetProvider)){
+                            State.log(service,"切号核验失败：当前登录账号与目标「"+Accounts.providerLabel(targetProvider)+"」不符");
+                            return false;
+                        }
                         State.log(service,"切号成功：已进入 "+Accounts.providerLabel(targetProvider)+" 账号");
                         sleep(1000);
                         return true;

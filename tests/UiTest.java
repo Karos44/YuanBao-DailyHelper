@@ -122,6 +122,41 @@ public class UiTest {
         ok(tpl1080.findTemplateSendButton(1080,2400)==tplSend1080);
         ok("中式蓝旗袍写真".equals(tpl1080.templateTitle(2400)));
 
+        // Mine page must not be misclassified as Sidebar drawer.
+        Ui mine=new Ui();add(mine,"返回","","android.view.View",92);
+        add(mine,"","用户头像","android.view.View",200);
+        add(mine,"成果空间","","android.widget.TextView",500);
+        add(mine,"福利中心","","android.widget.TextView",620);
+        ok(mine.minePage());ok(!mine.drawerOpen());ok(!mine.chatReady());
+
+        // Visitor home & half-screen/phone login must not be treated as logged-in chatReady.
+        Ui guest=new Ui();add(guest,"","抽屉页入口","android.view.View",92);
+        add(guest,"登录","","android.widget.TextView",92);
+        add(guest,"Hi，用户12345","","android.widget.TextView",300);
+        add(guest,"登录即可体验更多功能","","android.widget.TextView",360);
+        add(guest,"","发消息或按住说话...","android.widget.EditText",1400);
+        ok(guest.visitorHome());ok(!guest.chatReady());
+
+        Ui halfLogin=new Ui();add(halfLogin,"登录后创建全新对话","","android.widget.TextView",900);
+        add(halfLogin,"手机登录","","android.widget.Button",1100);
+        ok(halfLogin.loginPage());ok(!halfLogin.chatReady());
+
+        // Smart Photo Edit has EditText & 抽屉页入口 but must not match chatReady.
+        Ui editor=new Ui();add(editor,"","抽屉页入口","android.view.View",92);
+        add(editor,"智能P图","","android.widget.TextView",180);
+        add(editor,"精选","","android.widget.TextView",900);
+        add(editor,"","输入修图要求","android.widget.EditText",1400);
+        ok(editor.photoEditor());ok(!editor.chatReady());
+
+        // Scrolled welfare reward integer must not be misread as wallet points.
+        Ui scrolledPts=new Ui();add(scrolledPts,"使用写作能力生成结果","","android.widget.TextView",400);
+        add(scrolledPts,"1500","","android.widget.TextView",220);
+        ok(scrolledPts.readPoints(1600)==-1);
+        Ui topPts=new Ui();add(topPts,"兑换商城","","android.widget.TextView",160);
+        add(topPts,"奖品记录","","android.widget.TextView",160);
+        add(topPts,"20500","","android.widget.TextView",220);
+        ok(topPts.readPoints(1600)==20500);
+
         System.out.println(checks+" UI self-healing & skill-discovery checks passed");
     }
 }

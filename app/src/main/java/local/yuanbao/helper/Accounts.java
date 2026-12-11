@@ -125,13 +125,21 @@ public final class Accounts {
     public static synchronized String findSlotByNickname(Context c, String nickname) {
         String norm = Rules.normalized(nickname);
         if (norm.isEmpty()) return "";
-        for (Profile p : list(c)) {
+        List<Profile> profiles = list(c);
+        for (Profile p : profiles) {
             String pn = Rules.normalized(p.nickname);
-            if (!pn.isEmpty() && (pn.equals(norm) || pn.contains(norm) || norm.contains(pn))) {
-                return p.id;
+            if (!pn.isEmpty() && pn.equals(norm)) return p.id;
+        }
+        if (norm.length() < 2) return "";
+        String matched = "";
+        for (Profile p : profiles) {
+            String pn = Rules.normalized(p.nickname);
+            if (pn.length() >= 2 && (pn.contains(norm) || norm.contains(pn))) {
+                if (!matched.isEmpty()) return "";
+                matched = p.id;
             }
         }
-        return "";
+        return matched;
     }
 
     /**
@@ -244,7 +252,6 @@ public final class Accounts {
         SharedPreferences.Editor ed = sp(c).edit();
         if (id != null && !id.isEmpty() && slotIds(c).contains(id)) {
             ed.putStringSet("acct_" + id + "_redeem_items", copy);
-            if (id.equals(activeId(c))) ed.putStringSet("redeem_items", new LinkedHashSet<>(copy));
         } else {
             ed.putStringSet("redeem_items", copy);
         }
@@ -260,7 +267,7 @@ public final class Accounts {
     public static synchronized boolean isAutoRedeemFor(Context c, String id) {
         SharedPreferences prefs = sp(c);
         if (id != null && !id.isEmpty() && slotIds(c).contains(id)) {
-            return prefs.getBoolean("acct_" + id + "_auto_redeem", prefs.getBoolean("auto_redeem", false));
+            return prefs.getBoolean("acct_" + id + "_auto_redeem", false);
         }
         return prefs.getBoolean("auto_redeem", false);
     }
@@ -269,7 +276,6 @@ public final class Accounts {
         SharedPreferences.Editor ed = sp(c).edit();
         if (id != null && !id.isEmpty() && slotIds(c).contains(id)) {
             ed.putBoolean("acct_" + id + "_auto_redeem", enabled);
-            if (id.equals(activeId(c))) ed.putBoolean("auto_redeem", enabled);
         } else {
             ed.putBoolean("auto_redeem", enabled);
         }
