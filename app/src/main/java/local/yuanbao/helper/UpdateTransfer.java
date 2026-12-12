@@ -8,7 +8,9 @@ import java.util.concurrent.*;
 
 /** One writer. Parallel readers offer a bounded sample, then only the winner continues. */
 final class UpdateTransfer {
-    static final int SAMPLE=128*1024;
+    static final int SAMPLE=384*1024;
+    static final long LOW_RATE=256*1024;
+    java.util.function.Consumer<String> trace=message->{};
     static final class Route {
         final String name,url;
         Route(String name,String url){this.name=name;this.url=url;}
@@ -21,7 +23,7 @@ final class UpdateTransfer {
     volatile boolean cancelled;
 
     UpdateTransfer(long size,String hash,Progress observer){
-        this(size,hash,observer,5000,8000,12000);
+        this(size,hash,observer,5000,8000,6000);
     }
     UpdateTransfer(long size,String hash,Progress observer,int probeMs,int stallMs,int slowMs){
         this.size=size;this.hash=hash;this.observer=observer;
@@ -29,7 +31,10 @@ final class UpdateTransfer {
     }
     static long now(){return System.nanoTime()/1000000;}
     static String seconds(long ms){return Math.max(0,(ms+999)/1000)+" 秒";}
-    void cancel(){cancelled=true;}
+    private boolean committed;
+    synchronized void cancel(){
+        if(!committed)cancelled=true;
+    }
     void check()throws IOException{if(cancelled)throw new InterruptedIOException("已取消下载");}
 
     // A blocked DNS lookup or read cannot hold the UI countdown or write to disk.
@@ -38,7 +43,9 @@ final class UpdateTransfer {
         final long offset;
         final BlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(64);
         volatile boolean stopped,ended,fullResponse;
-        volatile long received;
+        final long started=now();
+        final CountDownLatch selected=new CountDownLatch(1);
+        volatile long received,firstByte,sampledAt;
         volatile String error;
         volatile HttpURLConnection connection;
         final Thread thread;
@@ -80,8 +87,13 @@ final class UpdateTransfer {
                         if(n<0)break;
                         if(n==0)continue;
                         if(start+received+n>size)throw new IOException("文件过大");
+                        if(received==0)firstByte=now();
                         queue.put(Arrays.copyOf(buf,n));
                         received+=n;
+                        if(sampledAt==0 && (received>=SAMPLE || queue.remainingCapacity()==0 || start+received==size)){
+                            sampledAt=now();
+                            selected.await();
+                        }
                     }
                     if(start+received!=size)error="连接中断";
                 }
@@ -110,6 +122,80 @@ final class UpdateTransfer {
         }catch(java.security.NoSuchAlgorithmException e){throw new IOException(e);}
     }
 
+    static boolean worthTesting(long remaining,long rate){
+        return rate<LOW_RATE && remaining>Math.max(1,rate)*8;
+    }
+    static boolean worthSwitching(long remaining,long current,long alternative,long costBytes){
+        if(alternative<=0 || alternative<current*1.5)return false;
+        double stay=remaining/(double)Math.max(1,current);
+        double change=costBytes/(double)alternative;
+        return stay-change>=3 && change<=stay*.75;
+    }
+
+    // Exclude connection latency from sustained rate, while damping tiny bursts.
+    long rate(Reader r,long time){
+        if(r.error!=null)return -1;
+        long bytes=r.received;
+        if(bytes==0)return 0;
+        long end=r.sampledAt==0?time:r.sampledAt;
+        return bytes*1000/Math.max(250,end-r.firstByte);
+    }
+    void measure(List<Reader> readers,long offset,String label,long currentRate)throws Exception{
+        long start=now(),deadline=start+probeMs;
+        StringJoiner names=new StringJoiner("、");
+        for(Reader r:readers)names.add(r.route.name);
+        while(true){
+            check();
+            long t=now(),left=deadline-t;
+            observer.show(label+names+"\n"+seconds(left)+"后比较速度",offset,currentRate);
+            boolean done=true,strong=false;
+            for(Reader r:readers){
+                if(!r.ended && r.sampledAt==0)done=false;
+                if(r.error==null && r.received>=SAMPLE)strong=true;
+            }
+            // Give delayed handshakes a chance even when the first reader filled its buffer.
+            if(left<=0 || done || (strong && t-start>=2000))break;
+            Thread.sleep(Math.min(100,left));
+        }
+        long time=now();
+        Map<Reader,Long> scores=new HashMap<>();
+        for(Reader r:readers){
+            long speed=rate(r,time);
+            scores.put(r,speed);
+            trace.accept(r.route.name+" 首包 "+(r.firstByte==0?"未到":(r.firstByte-r.started)+"ms")+
+                "，样本 "+r.received+" B，"+(speed<0?r.error:speed/1024+" KiB/s"));
+        }
+        readers.sort((a,b)->Long.compare(scores.get(b),scores.get(a)));
+    }
+
+    // The current connection keeps receiving into its queue. Never discard it just for being slow.
+    Reader challenge(Reader current,List<Route> options,long offset,long rate)throws Exception{
+        List<Reader> trials=new ArrayList<>();
+        Reader keep=null;
+        long before=current.received,start=now();
+        try{
+            for(Route route:options)trials.add(new Reader(route,offset));
+            measure(trials,offset,current.route.name+" 持续低速，复测：",rate);
+            long t=now(),remaining=size-offset;
+            long buffered=current.received-before;
+            long recovered=buffered*1000/Math.max(250,t-start);
+            long baseline=Math.max(rate,recovered);
+            long pending=Math.max(0,remaining-buffered);
+            if(!worthTesting(pending,baseline))return null;
+            double bestTime=Double.MAX_VALUE;
+            for(Reader alt:trials){
+                long speed=rate(alt,t);
+                long cost=alt.fullResponse?size:remaining;
+                if(alt.received<Math.min(32768,cost) || !worthSwitching(pending,baseline,speed,cost))continue;
+                double eta=cost/(double)speed;
+                if(eta<bestTime){bestTime=eta;keep=alt;}
+            }
+            return keep;
+        }finally{
+            for(Reader trial:trials)if(trial!=keep)trial.close();
+        }
+    }
+
     void run(File file,List<Route> routes)throws Exception{
         if(size<=0 || hash==null || !hash.matches("[a-fA-F0-9]{64}"))
             throw new IOException("发布页缺少文件大小或 SHA-256，请重新检查更新");
@@ -118,57 +204,59 @@ final class UpdateTransfer {
         File part=new File(file.getPath()+".part");
         try(RandomAccessFile out=new RandomAccessFile(part,"rw")){
             out.setLength(0);
-            StringJoiner names=new StringJoiner("、");
-            for(Route route:routes){
-                names.add(route.name);
-                race.add(new Reader(route,0));
+            for(Route route:routes)race.add(new Reader(route,0));
+            measure(race,0,"测速：",0);
+            List<Route> options=new ArrayList<>();
+            for(int i=1;i<race.size();i++){
+                options.add(race.get(i).route);
+                race.get(i).close();
             }
-            long deadline=now()+probeMs;
+            Reader active=race.get(0);
             while(true){
                 check();
-                boolean finished=true;
-                for(Reader r:race)if(!r.ended && r.received<SAMPLE && r.queue.remainingCapacity()>0)finished=false;
-                long left=deadline-now();
-                observer.show("测速："+names+"\n"+seconds(left)+"后选用最快线路",0,0);
-                if(left<=0 || finished || race.stream().anyMatch(r->r.received>=SAMPLE))break;
-                Thread.sleep(100);
-            }
-            // Freeze measurements before sorting, while network readers are still active.
-            Map<Reader,Long> sample=new HashMap<>();
-            for(Reader r:race)sample.put(r,r.error==null?r.received:-1L);
-            race.sort((a,b)->Long.compare(sample.get(b),sample.get(a)));
-            for(int i=1;i<race.size();i++)race.get(i).close();
-            String failure="";
-            for(int i=0;i<race.size();i++){
-                check();
-                boolean more=i+1<race.size();
-                Reader r=i==0?race.get(i):new Reader(race.get(i).route,out.length());
-                try{
-                    String reason=transfer(r,out,more,i==0?"":"切换至 ");
-                    if(reason==null){
-                        observer.show("正在校验 SHA-256",size,0);
-                        if(valid(part,size,hash)){
-                            check();
-                            break;
-                        }
-                        out.setLength(0);
-                        reason="安装包校验失败";
+                active.selected.countDown();
+                trace.accept("使用 "+active.route.name+"，请求起点 "+active.offset+" B");
+                String reason=transfer(active,out,options,active==race.get(0)?"":"切换至 ");
+                if(reason==null){
+                    observer.show("正在校验 SHA-256",size,0);
+                    if(valid(part,size,hash)){
+                        check();
+                        break;
                     }
-                    failure=r.route.name+"："+reason;
-                    if(!more)throw new IOException(failure);
-                    observer.show(failure+"，正在切换",out.length(),0);
-                    Thread.sleep(500);
-                }finally{r.close();}
+                    out.setLength(0);
+                    reason="安装包校验失败";
+                }
+                String failure=active.route.name+"："+reason;
+                trace.accept(failure+"，已写入 "+out.length()+" B");
+                if(options.isEmpty())throw new IOException(failure);
+                active.close();
+                observer.show(failure+"，正在切换",out.length(),0);
+                if(replacement!=null){
+                    active=replacement;
+                    options.remove(active.route);
+                    replacement=null;
+                }else{
+                    active=new Reader(options.remove(0),out.length());
+                }
+                race.add(active);
             }
         }finally{
             for(Reader r:race)if(!r.stopped)r.close();
         }
-        check();
-        java.nio.file.Files.move(part.toPath(),file.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        // Cancel and final rename must agree on a single result. Keep hashing outside this lock.
+        synchronized(this){
+            check();
+            java.nio.file.Files.move(part.toPath(),file.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            committed=true;
+        }
     }
 
-    String transfer(Reader r,RandomAccessFile out,boolean more,String prefix)throws Exception{
+    private Reader replacement;
+    String transfer(Reader r,RandomAccessFile out,List<Route> options,String prefix)throws Exception{
+        boolean more=!options.isEmpty();
+        long nextTrial=0;
         long last=now(),tick=last,window=last,bytes=0,windowBytes=0,speed=0;
+        long initialBytes=r.received;
         boolean first=true;
         while(true){
             check();
@@ -190,14 +278,25 @@ final class UpdateTransfer {
                 first=false;tick=window=now();prefix="";
             }
             out.write(data);
-            bytes+=data.length;windowBytes+=data.length;
+            // Buffered probe bytes do not represent the live post-selection transfer rate.
+            if(out.length()-(r.fullResponse?0:r.offset)>initialBytes){
+                bytes+=data.length;windowBytes+=data.length;
+            }
             last=now();
             if(last-tick>=900){
                 speed=bytes*1000/(last-tick);
                 bytes=0;tick=last;
             }
             if(more && last-window>=slowMs){
-                if(windowBytes*1000/(last-window)<32*1024 && out.length()<size)return "持续低速";
+                long avg=windowBytes*1000/(last-window);
+                if(last>=nextTrial && worthTesting(size-out.length(),avg)){
+                    trace.accept(r.route.name+" 窗口均速 "+avg/1024+" KiB/s，复测备用线路");
+                    replacement=challenge(r,options,out.length(),avg);
+                    if(replacement!=null)return "持续低速";
+                    trace.accept("未发现明显更快的备用线路，保持 "+r.route.name);
+                    nextTrial=now()+20000;
+                    last=tick=now();bytes=0;
+                }
                 window=last;windowBytes=0;
             }
             observer.show(r.route.name,out.length(),speed);

@@ -2114,29 +2114,85 @@ public class MainActivity extends Activity {
         handler.post(()->checkForUpdates(false));
     }
 
+    private int updateRequest;
+    private boolean manualCheck;
+
     private void checkForUpdates(boolean silent){
-        if(updateDialog!=null && updateDialog.isShowing())return;
-        UpdateService.Job job=UpdateService.current;
-        if(job!=null){
-            if(!silent)showUpdateDialog(job.release);
+        checkForUpdates(silent,false);
+    }
+
+    private void checkForUpdates(boolean silent,boolean refreshRemote){
+        if(isFinishing() || isDestroyed() || (updateDialog!=null && updateDialog.isShowing()))return;
+        if(manualCheck)return;
+        UpdateService.Job running=UpdateService.running();
+        if(running!=null){
+            if(!silent)showUpdateDialog(running.release,running.previous,running);
             return;
         }
+        int request=++updateRequest;
+        manualCheck=!silent;
+        if(silent || refreshRemote){
+            queryRelease(request,silent);
+        }else{
+            resolveRelease(request,false,null,null,false);
+        }
+    }
+
+    private void queryRelease(int request,boolean silent){
         if(!silent)Toast.makeText(this,"正在检查 GitHub 新版本…",Toast.LENGTH_SHORT).show();
-        Updater.checkAsync(this,silent,(info,err)->{
-            if(isFinishing()||isDestroyed())return;
-            if(err!=null){
-                if(!silent)Toast.makeText(this,err,Toast.LENGTH_LONG).show();
-                return;
-            }
-            if(info==null||!info.hasUpdate){
-                if(!silent)Toast.makeText(this,"当前已是最新版本（v"+Updater.currentVersion(this)+"）",Toast.LENGTH_SHORT).show();
-                return;
-            }
-            showUpdateDialog(info);
+        Updater.checkAsync(this,silent,(remote,error)->{
+            if(request!=updateRequest || isFinishing() || isDestroyed())return;
+            if(silent && (error!=null || remote==null || !remote.hasUpdate))return;
+            resolveRelease(request,silent,remote,error,true);
         });
     }
 
-    private void showUpdateDialog(Updater.ReleaseInfo info){
+    private void resolveRelease(int request,boolean silent,Updater.ReleaseInfo remote,String error,boolean queried){
+        UpdateCache cache=new UpdateCache(ApkFileProvider.updateApkFile(this));
+        String installed=Updater.currentVersion(this);
+        new Thread(()->{
+            Updater.ReleaseInfo restored=null;
+            try{
+                synchronized(UpdateCache.class){
+                    if(UpdateService.running()==null){
+                        restored=cache.restore(installed);
+                        if(restored==null && remote!=null && remote.hasUpdate && cache.matches(remote)){
+                            cache.prepare(remote);
+                            cache.promote();
+                            restored=remote;
+                        }
+                    }
+                }
+            }catch(java.io.IOException e){android.util.Log.w("YuanbaoUpdate","无法读取缓存安装包记录");}
+            final Updater.ReleaseInfo local=restored;
+            handler.post(()->{
+                if(request!=updateRequest || isFinishing() || isDestroyed())return;
+                if(!queried && local==null && UpdateService.running()==null){
+                    queryRelease(request,false);
+                    return;
+                }
+                manualCheck=false;
+                UpdateService.Job running=UpdateService.running();
+                if(running!=null){
+                    if(!silent)showUpdateDialog(running.release,running.previous,running);
+                }else if(UpdateCache.newerAvailable(remote,local)){
+                    if(local!=null && (remote.apkUrl.isEmpty() || remote.size<=0 || !remote.sha.matches("[a-fA-F0-9]{64}"))){
+                        if(!silent){
+                            Toast.makeText(this,remote.tag+" 安装包暂未就绪，已保留本地版本",Toast.LENGTH_LONG).show();
+                            showUpdateDialog(local,local,null);
+                        }
+                    }else showUpdateDialog(remote,local,null);
+                }else if(!silent){
+                    if(local!=null){
+                        if(queried)Toast.makeText(this,error!=null?error+"，仍可安装本地版本":"没有比本地安装包更新的版本",Toast.LENGTH_LONG).show();
+                        showUpdateDialog(local,local,null);
+                    }else Toast.makeText(this,error!=null?error:"当前已是最新版本（v"+installed+"）",Toast.LENGTH_LONG).show();
+                }
+            });
+        },"update-cache-check").start();
+    }
+
+    private void showUpdateDialog(Updater.ReleaseInfo info,Updater.ReleaseInfo local,UpdateService.Job running){
         if(updateDialog!=null && updateDialog.isShowing())return;
         LinearLayout box=new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -2167,28 +2223,65 @@ public class MainActivity extends Activity {
         AeroUi.GelButton webBtn=new AeroUi.GelButton(this,"浏览器",AeroUi.GelButton.STYLE_SILVER,cnFont).setTextSp(13.5f);
         AeroUi.GelButton dlBtn=new AeroUi.GelButton(this,"立即更新",AeroUi.GelButton.STYLE_EMERALD,cnFont).setTextSp(14f);
         class DownloadView implements Runnable {
-            UpdateService.Job job=UpdateService.current;
-            boolean autoInstall;
+            UpdateService.Job job=running;
+            boolean autoInstall,showingCancel,cancelTouch;
+            Updater.ReleaseInfo ready=local;
+            boolean verifying;
+            boolean readyToInstall(){return ready!=null && ready.tag.equals(info.tag);}
+            void showReady(){
+                progTv.setVisibility(View.VISIBLE);
+                progTv.setText("本地 "+ready.tag+" 安装包已就绪 · SHA-256 校验通过");
+                webBtn.setLabelAndStyle("重新检查",AeroUi.GelButton.STYLE_SILVER);
+                dlBtn.setLabelAndStyle("立即安装",AeroUi.GelButton.STYLE_EMERALD);
+            }
             void install(){
-                getSystemService(android.app.NotificationManager.class).cancel(UpdateService.NOTICE);
-                holder[0].dismiss();
-                Updater.launchInstaller(MainActivity.this);
+                if(verifying || ready==null)return;
+                verifying=true;
+                autoInstall=false;
+                Updater.ReleaseInfo expected=ready;
+                UpdateCache cache=new UpdateCache(ApkFileProvider.updateApkFile(MainActivity.this));
+                new Thread(()->{
+                    boolean verified=false;
+                    try{verified=cache.matches(expected);}catch(java.io.IOException ignored){}
+                    final boolean valid=verified;
+                    handler.post(()->{
+                        verifying=false;
+                        if(isFinishing() || isDestroyed() || !holder[0].isShowing() || !updateForeground)return;
+                        if(UpdateService.running()!=null)return;
+                        holder[0].dismiss();
+                        if(valid){
+                            getSystemService(android.app.NotificationManager.class).cancel(UpdateService.NOTICE);
+                            Updater.launchInstaller(MainActivity.this);
+                        }else{
+                            Toast.makeText(MainActivity.this,"本地安装包已失效，正在重新检查",Toast.LENGTH_SHORT).show();
+                            checkForUpdates(false,true);
+                        }
+                    });
+                },"update-install-check").start();
             }
             public void run(){
                 handler.removeCallbacks(this);
                 if(isFinishing() || isDestroyed() || !holder[0].isShowing() || job==null)return;
                 progTv.setVisibility(View.VISIBLE);
                 if(job.finished){
+                    showingCancel=false;
                     bar.setVisibility(View.GONE);
                     webBtn.setLabelAndStyle("浏览器",AeroUi.GelButton.STYLE_SILVER);
                     if(job.error==null){
-                        progTv.setText("下载完成 · SHA-256 校验通过");
-                        dlBtn.setLabelAndStyle("立即安装",AeroUi.GelButton.STYLE_EMERALD);
+                        ready=job.release;
+                        showReady();
                         if(autoInstall && updateForeground && hasWindowFocusForUpdate())install();
                     }else{
-                        progTv.setText(job.error);
+                        progTv.setText(job.error+(ready==null?"":"\n已保留本地 "+ready.tag+" 安装包"));
+                        if(ready!=null)webBtn.setLabelAndStyle("安装旧版",AeroUi.GelButton.STYLE_SILVER);
                         dlBtn.setLabelAndStyle("重试下载",AeroUi.GelButton.STYLE_EMERALD);
                     }
+                    return;
+                }
+                showingCancel=true;
+                if(job.transfer.cancelled){
+                    progTv.setText("正在取消下载…");
+                    handler.postDelayed(this,100);
                     return;
                 }
                 if(bar.getVisibility()!=View.VISIBLE){
@@ -2210,27 +2303,41 @@ public class MainActivity extends Activity {
             }
         }
         DownloadView view=new DownloadView();
+        // Remember the visible action even if the job finishes before the finger lifts.
+        webBtn.setOnTouchListener((v,e)->{
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
+                view.cancelTouch=view.showingCancel;
+                if(view.cancelTouch)view.autoInstall=false;
+            }else if(e.getActionMasked()==MotionEvent.ACTION_CANCEL)view.cancelTouch=false;
+            return false;
+        });
         webBtn.setOnClickListener(v->{
-            if(view.job!=null && !view.job.finished){
+            if(view.showingCancel || view.cancelTouch){
+                view.cancelTouch=false;
                 view.autoInstall=false;
-                UpdateService.Job target=view.job;
-                new android.app.AlertDialog.Builder(this).setTitle("取消下载？")
-                    .setMessage("已下载的部分将被清除。只想离开这个界面，可以选择收起。")
-                    .setNegativeButton("继续下载",null)
-                    .setPositiveButton("取消下载",(d,w)->{if(!target.finished)target.transfer.cancel();}).show();
+                if(view.job!=null && !view.job.finished)view.job.transfer.cancel();
+                view.run();
                 return;
             }
+            if(view.verifying)return;
+            if(view.readyToInstall()){
+                holder[0].dismiss();
+                checkForUpdates(false,true);
+                return;
+            }
+            if(view.ready!=null){view.install();return;}
             try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(info.htmlUrl)));}catch(Exception ignored){}
         });
         dlBtn.setOnClickListener(v->{
-            if(view.job!=null && !view.job.finished){holder[0].dismiss();return;}
-            if(view.job!=null && view.job.error==null){view.install();return;}
+            if(view.showingCancel){holder[0].dismiss();return;}
+            if(view.verifying)return;
+            if(view.readyToInstall()){view.install();return;}
             if(info.apkUrl==null || info.apkUrl.isEmpty()){
                 progTv.setVisibility(View.VISIBLE);
                 progTv.setText("发布页还没有正式安装包，请稍后重新检查更新。");
                 return;
             }
-            view.job=UpdateService.start(this,info);
+            view.job=UpdateService.start(this,info,view.ready);
             view.autoInstall=true;
             view.run();
         });
@@ -2239,7 +2346,16 @@ public class MainActivity extends Activity {
         footer.addView(hSpace(10));
         footer.addView(dlBtn,new LinearLayout.LayoutParams(0,dp(42),1.45f));
 
-        holder[0]=buildAeroDialog("发现新版本 "+info.tag,"v"+Updater.currentVersion(this)+" → "+info.tag,box,footer);
+        if(local!=null && running==null){
+            if(view.readyToInstall())view.showReady();
+            else{
+                progTv.setVisibility(View.VISIBLE);
+                progTv.setText("本地已有 "+local.tag+"，新版校验通过后才会替换");
+                webBtn.setLabelAndStyle("安装旧版",AeroUi.GelButton.STYLE_SILVER);
+                dlBtn.setLabelAndStyle("下载最新版",AeroUi.GelButton.STYLE_EMERALD);
+            }
+        }
+        holder[0]=buildAeroDialog((view.readyToInstall()?"已下载 ":"发现新版本 ")+info.tag,"v"+Updater.currentVersion(this)+" → "+info.tag,box,footer);
         updateDialog=holder[0];
         holder[0].setOnDismissListener(d->{
             handler.removeCallbacks(view);

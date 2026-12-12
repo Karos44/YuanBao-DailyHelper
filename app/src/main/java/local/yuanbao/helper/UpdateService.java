@@ -14,6 +14,7 @@ public final class UpdateService extends Service {
     static volatile Job current;
     static final class Job {
         final Updater.ReleaseInfo release;
+        volatile Updater.ReleaseInfo previous;
         final UpdateTransfer transfer;
         volatile String detail="正在准备线路",progress="";
         volatile int percent=-1;
@@ -35,9 +36,15 @@ public final class UpdateService extends Service {
                 String.format(Locale.ROOT,"%.1f MB/s",speed/1048576d):String.format(Locale.ROOT,"%.1f KB/s",speed/1024d));
         }
     }
-    static Job start(Context c,Updater.ReleaseInfo info){
+    static Job running(){
+        Job job=current;
+        return job!=null && !job.finished?job:null;
+    }
+
+    static Job start(Context c,Updater.ReleaseInfo info,Updater.ReleaseInfo previous){
         if(current!=null && !current.finished)return current;
         Job job=new Job(info);
+        job.previous=previous;
         current=job;
         try{c.startForegroundService(new Intent(c,UpdateService.class));}
         catch(RuntimeException e){
@@ -99,7 +106,15 @@ public final class UpdateService extends Service {
             if(info.assetId>0)routes.add(new UpdateTransfer.Route("GitHub 接口",
                 "https://api.github.com/repos/"+Updater.REPO+"/releases/assets/"+info.assetId));
             routes.add(new UpdateTransfer.Route("加速镜像 gh-proxy.com","https://gh-proxy.com/"+info.apkUrl));
+            job.transfer.trace=message->android.util.Log.i("YuanbaoUpdate",message);
+            UpdateCache cache=new UpdateCache(apk);
+            synchronized(UpdateCache.class){
+                cache.prepare(info);
+            }
             job.transfer.run(apk,routes);
+            // A .next record also allows recovery if the process dies after the APK rename.
+            try{cache.promote();}
+            catch(java.io.IOException pending){android.util.Log.w("YuanbaoUpdate","安装包记录将在下次检查时恢复");}
         }catch(Exception e){
             job.error=e.getMessage()==null?"下载失败":e.getMessage();
         }finally{

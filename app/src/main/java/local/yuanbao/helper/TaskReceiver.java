@@ -8,7 +8,7 @@ public class TaskReceiver extends BroadcastReceiver {
         String action=intent.getAction();
         if(Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)){
             java.io.File apk=ApkFileProvider.updateApkFile(c);
-            if(apk.exists() && !apk.delete()){
+            if(!new UpdateCache(apk).clear()){
                 android.util.Log.w("YuanbaoHelper","更新已完成，但未能清理缓存安装包");
             }
         }
