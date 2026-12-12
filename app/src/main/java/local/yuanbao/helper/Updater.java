@@ -15,16 +15,17 @@ public final class Updater {
     public static final String REPO = "Karos44/YuanBao-DailyHelper";
     public static final String API_URL = "https://api.github.com/repos/" + REPO + "/releases/latest";
     public static final String RELEASES_PAGE = "https://github.com/" + REPO + "/releases";
-    private static final String[] MIRROR_PREFIXES = { "", "https://gh-proxy.com/" };
-
     public static final class ReleaseInfo {
         public final String tag;
         public final String notes;
         public final String htmlUrl;
         public final String apkUrl;
         public final boolean hasUpdate;
+        public final long size,assetId;
+        public final String sha;
 
-        public ReleaseInfo(String tag, String notes, String htmlUrl, String apkUrl, boolean hasUpdate) {
+        public ReleaseInfo(String tag, String notes, String htmlUrl, String apkUrl, boolean hasUpdate, long size,long assetId,String sha) {
+            this.size=size;this.assetId=assetId;this.sha=sha;
             this.tag = tag;
             this.notes = notes;
             this.htmlUrl = htmlUrl;
@@ -35,11 +36,6 @@ public final class Updater {
 
     public interface CheckCallback {
         void onResult(ReleaseInfo info, String error);
-    }
-
-    public interface DownloadCallback {
-        void onProgress(int percent);
-        void onDone(boolean ok, String error);
     }
 
     public static String currentVersion(Context c) {
@@ -94,7 +90,7 @@ public final class Updater {
                 conn.setRequestProperty("User-Agent", "YuanBao-DailyHelper/" + localVer);
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    main.post(() -> cb.onResult(new ReleaseInfo(localVer, "", RELEASES_PAGE, "", false), null));
+                    main.post(() -> cb.onResult(new ReleaseInfo(localVer, "", RELEASES_PAGE, "", false,0,0,""), null));
                     return;
                 }
                 if (code != 200) {
@@ -112,20 +108,26 @@ public final class Updater {
                 String body = obj.optString("body", "").trim();
                 String html = obj.optString("html_url", RELEASES_PAGE);
                 String apkUrl = "";
+                long size=0,assetId=0;
+                String sha="";
                 JSONArray assets = obj.optJSONArray("assets");
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
                         JSONObject a = assets.optJSONObject(i);
                         if (a == null) continue;
                         String name = a.optString("name", "");
-                        if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
+                        String lower=name.toLowerCase(java.util.Locale.ROOT);
+                        if (lower.endsWith(".apk") && !lower.contains("debug") && "uploaded".equals(a.optString("state",""))) {
+                            size=a.optLong("size",0);
+                            assetId=a.optLong("id",0);
+                            sha=a.optString("digest","").replaceFirst("^sha256:","");
                             apkUrl = a.optString("browser_download_url", "");
                             break;
                         }
                     }
                 }
                 boolean newer = !tag.isEmpty() && isNewer(tag, localVer);
-                ReleaseInfo info = new ReleaseInfo(tag, body, html, apkUrl, newer);
+                ReleaseInfo info = new ReleaseInfo(tag, body, html, apkUrl, newer,size,assetId,sha);
                 main.post(() -> cb.onResult(info, null));
             } catch (Exception e) {
                 final String err = "暂无法连接 GitHub（可稍后重试或开代理）";
@@ -134,58 +136,6 @@ public final class Updater {
                 if (conn != null) conn.disconnect();
             }
         }, "yuanbao-update-check").start();
-    }
-
-    public static void downloadAndInstall(Context c, String apkUrl, DownloadCallback cb) {
-        final Handler main = new Handler(Looper.getMainLooper());
-        new Thread(() -> {
-            File outFile = ApkFileProvider.updateApkFile(c);
-            Exception lastErr = null;
-            for (String prefix : MIRROR_PREFIXES) {
-                HttpURLConnection conn = null;
-                try {
-                    String target = prefix.isEmpty() ? apkUrl : (prefix + apkUrl);
-                    conn = (HttpURLConnection) new URL(target).openConnection();
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setConnectTimeout(8000);
-                    conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "YuanBao-DailyHelper");
-                    if (conn.getResponseCode() != 200) throw new IOException("HTTP " + conn.getResponseCode());
-                    long total = conn.getContentLengthLong();
-                    try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(outFile)) {
-                        byte[] buf = new byte[8192];
-                        long read = 0;
-                        int n;
-                        int lastPct = -1;
-                        while ((n = in.read(buf)) > 0) {
-                            fos.write(buf, 0, n);
-                            read += n;
-                            if (total > 0) {
-                                int pct = (int) Math.min(100, (read * 100) / total);
-                                if (pct != lastPct) {
-                                    lastPct = pct;
-                                    final int pVal = pct;
-                                    main.post(() -> cb.onProgress(pVal));
-                                }
-                            }
-                        }
-                    }
-                    if (outFile.length() < 100_000) throw new IOException("安装包不完整");
-                    main.post(() -> {
-                        cb.onDone(true, null);
-                        launchInstaller(c);
-                    });
-                    return;
-                } catch (Exception e) {
-                    lastErr = e;
-                    if (outFile.exists()) outFile.delete();
-                } finally {
-                    if (conn != null) conn.disconnect();
-                }
-            }
-            final String msg = lastErr != null ? lastErr.getMessage() : "下载失败";
-            main.post(() -> cb.onDone(false, msg));
-        }, "yuanbao-update-dl").start();
     }
 
     public static void launchInstaller(Context c) {

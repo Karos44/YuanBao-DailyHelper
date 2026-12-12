@@ -2028,15 +2028,18 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume(){
         super.onResume();
+        updateForeground=true;
+        openDownloadIntent(getIntent());
         handler.post(refresh);
         handler.post(this::showReport);
         handler.post(this::showBindNoticeIfNeeded);
         handler.postDelayed(this::launchTarget,350);
     }
-    @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
+    @Override protected void onPause(){updateForeground=false;handler.removeCallbacks(refresh);super.onPause();}
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
         setIntent(intent);
+        openDownloadIntent(intent);
         if(intent.getBooleanExtra("show_result",false))handler.post(this::showReport);
         handler.post(this::showBindNoticeIfNeeded);
         handler.postDelayed(this::launchTarget,350);
@@ -2103,7 +2106,21 @@ public class MainActivity extends Activity {
         State.log(this,"结果报告已显示："+title);
     }
 
+    private boolean updateForeground;
+    private Dialog updateDialog;
+    private void openDownloadIntent(Intent intent){
+        if(!UpdateService.OPEN.equals(intent.getAction()))return;
+        intent.setAction(null);
+        handler.post(()->checkForUpdates(false));
+    }
+
     private void checkForUpdates(boolean silent){
+        if(updateDialog!=null && updateDialog.isShowing())return;
+        UpdateService.Job job=UpdateService.current;
+        if(job!=null){
+            if(!silent)showUpdateDialog(job.release);
+            return;
+        }
         if(!silent)Toast.makeText(this,"正在检查 GitHub 新版本…",Toast.LENGTH_SHORT).show();
         Updater.checkAsync(this,silent,(info,err)->{
             if(isFinishing()||isDestroyed())return;
@@ -2120,6 +2137,7 @@ public class MainActivity extends Activity {
     }
 
     private void showUpdateDialog(Updater.ReleaseInfo info){
+        if(updateDialog!=null && updateDialog.isShowing())return;
         LinearLayout box=new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(14),dp(14),dp(14),dp(14));
@@ -2138,39 +2156,83 @@ public class MainActivity extends Activity {
         progTv.setVisibility(View.GONE);
         box.addView(progTv);
 
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setVisibility(View.GONE);
+        box.addView(bar,new LinearLayout.LayoutParams(-1,dp(12)));
+
         LinearLayout footer=new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         Dialog[] holder=new Dialog[1];
 
         AeroUi.GelButton webBtn=new AeroUi.GelButton(this,"浏览器",AeroUi.GelButton.STYLE_SILVER,cnFont).setTextSp(13.5f);
         AeroUi.GelButton dlBtn=new AeroUi.GelButton(this,"立即更新",AeroUi.GelButton.STYLE_EMERALD,cnFont).setTextSp(14f);
+        class DownloadView implements Runnable {
+            UpdateService.Job job=UpdateService.current;
+            boolean autoInstall;
+            void install(){
+                getSystemService(android.app.NotificationManager.class).cancel(UpdateService.NOTICE);
+                holder[0].dismiss();
+                Updater.launchInstaller(MainActivity.this);
+            }
+            public void run(){
+                handler.removeCallbacks(this);
+                if(isFinishing() || isDestroyed() || !holder[0].isShowing() || job==null)return;
+                progTv.setVisibility(View.VISIBLE);
+                if(job.finished){
+                    bar.setVisibility(View.GONE);
+                    webBtn.setLabelAndStyle("浏览器",AeroUi.GelButton.STYLE_SILVER);
+                    if(job.error==null){
+                        progTv.setText("下载完成 · SHA-256 校验通过");
+                        dlBtn.setLabelAndStyle("立即安装",AeroUi.GelButton.STYLE_EMERALD);
+                        if(autoInstall && updateForeground && hasWindowFocusForUpdate())install();
+                    }else{
+                        progTv.setText(job.error);
+                        dlBtn.setLabelAndStyle("重试下载",AeroUi.GelButton.STYLE_EMERALD);
+                    }
+                    return;
+                }
+                if(bar.getVisibility()!=View.VISIBLE){
+                    sc.getLayoutParams().height=Math.min(maxH,dp(98));
+                    sc.requestLayout();
+                }
+                bar.setVisibility(View.VISIBLE);
+                bar.setIndeterminate(job.percent<0);
+                if(job.percent>=0)bar.setProgress(job.percent);
+                boolean notices=getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+                progTv.setText(job.detail+(job.progress.isEmpty()?"":"\n"+job.progress)+"\n"+
+                    (notices?"收起后继续下载，可从通知或检查更新查看":"通知权限未开启，收起后可从检查更新查看"));
+                webBtn.setLabelAndStyle("取消下载",AeroUi.GelButton.STYLE_SILVER);
+                dlBtn.setLabelAndStyle("收起",AeroUi.GelButton.STYLE_EMERALD);
+                handler.postDelayed(this,350);
+            }
+            boolean hasWindowFocusForUpdate(){
+                return holder[0].getWindow()!=null && holder[0].getWindow().getDecorView().hasWindowFocus();
+            }
+        }
+        DownloadView view=new DownloadView();
         webBtn.setOnClickListener(v->{
+            if(view.job!=null && !view.job.finished){
+                view.autoInstall=false;
+                UpdateService.Job target=view.job;
+                new android.app.AlertDialog.Builder(this).setTitle("取消下载？")
+                    .setMessage("已下载的部分将被清除。只想离开这个界面，可以选择收起。")
+                    .setNegativeButton("继续下载",null)
+                    .setPositiveButton("取消下载",(d,w)->{if(!target.finished)target.transfer.cancel();}).show();
+                return;
+            }
             try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(info.htmlUrl)));}catch(Exception ignored){}
         });
         dlBtn.setOnClickListener(v->{
-            if(info.apkUrl==null||info.apkUrl.isEmpty()){
-                try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(info.htmlUrl)));}catch(Exception ignored){}
+            if(view.job!=null && !view.job.finished){holder[0].dismiss();return;}
+            if(view.job!=null && view.job.error==null){view.install();return;}
+            if(info.apkUrl==null || info.apkUrl.isEmpty()){
+                progTv.setVisibility(View.VISIBLE);
+                progTv.setText("发布页还没有正式安装包，请稍后重新检查更新。");
                 return;
             }
-            dlBtn.setEnabled(false);
-            dlBtn.setLabelAndStyle("下载中…",AeroUi.GelButton.STYLE_SILVER);
-            progTv.setVisibility(View.VISIBLE);
-            progTv.setText("正在下载安装包（自动适配加速线路）…");
-            Updater.downloadAndInstall(this,info.apkUrl,new Updater.DownloadCallback(){
-                @Override public void onProgress(int pct){
-                    progTv.setText("下载进度："+pct+"%");
-                }
-                @Override public void onDone(boolean ok,String err){
-                    if(ok){
-                        progTv.setText("下载完成，正在拉起系统安装器…");
-                        if(holder[0]!=null)holder[0].dismiss();
-                    }else{
-                        progTv.setText("下载失败："+err+"，可点左侧「浏览器」下载");
-                        dlBtn.setEnabled(true);
-                        dlBtn.setLabelAndStyle("重试下载",AeroUi.GelButton.STYLE_EMERALD);
-                    }
-                }
-            });
+            view.job=UpdateService.start(this,info);
+            view.autoInstall=true;
+            view.run();
         });
 
         footer.addView(webBtn,new LinearLayout.LayoutParams(0,dp(42),0.95f));
@@ -2178,6 +2240,14 @@ public class MainActivity extends Activity {
         footer.addView(dlBtn,new LinearLayout.LayoutParams(0,dp(42),1.45f));
 
         holder[0]=buildAeroDialog("发现新版本 "+info.tag,"v"+Updater.currentVersion(this)+" → "+info.tag,box,footer);
+        updateDialog=holder[0];
+        holder[0].setOnDismissListener(d->{
+            handler.removeCallbacks(view);
+            if(updateDialog==holder[0])updateDialog=null;
+            if(view.job!=null && view.job.finished && view.job.error!=null && UpdateService.current==view.job)
+                UpdateService.current=null;
+        });
         holder[0].show();
+        view.run();
     }
 }

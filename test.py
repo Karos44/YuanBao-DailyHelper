@@ -44,7 +44,7 @@ def main():
         res = subprocess.run(cmd, stdout=log, stderr=log)
     if res.returncode:
         raise RuntimeError("Compilation failed; see " + str(build / "ui-test-compile.log"))
-    for main_cls in ["RulesTest", "local.yuanbao.helper.UiTest"]:
+    for main_cls in ["RulesTest", "local.yuanbao.helper.UiTest", "local.yuanbao.helper.UpdateTransferTest"]:
         subprocess.run([str(jdk / "bin/java.exe"), "-cp", str(out) + os.pathsep + str(android), main_cls], check=True)
 
 

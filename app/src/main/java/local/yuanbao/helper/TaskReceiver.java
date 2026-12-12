@@ -6,6 +6,12 @@ public class TaskReceiver extends BroadcastReceiver {
     static final String DAILY="local.yuanbao.helper.DAILY",STOP="local.yuanbao.helper.STOP",TEST="local.yuanbao.helper.TEST";
     @Override public void onReceive(Context c,Intent intent){
         String action=intent.getAction();
+        if(Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)){
+            java.io.File apk=ApkFileProvider.updateApkFile(c);
+            if(apk.exists() && !apk.delete()){
+                android.util.Log.w("YuanbaoHelper","更新已完成，但未能清理缓存安装包");
+            }
+        }
         if(STOP.equals(action)){
             State.prefs(c).edit().remove("pending").apply();
             if(TaskService.current!=null)TaskService.current.stopTasks();
