@@ -6,7 +6,8 @@
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M12,2 A10,10 0,1 1,12,22 A10,10 0,1 1,12,2 Z
-            M6.8,8 L8.1,6.7 L12.9,11.5 L8.1,16.3 L6.8,15 L10.3,11.5 Z
-            M13.8,14.4 H18.5 V16.3 H13.8 Z" />
+        android:pathData="M12,1 A11,11 0,1 1,12,23 A11,11 0,1 1,12,1 Z
+            M5,5 C9,13 13,3 18,7 C20,8 21,10 21,12 A9,9 0,0 0,5,5 Z
+            M7,11 L8.5,9.5 L12,13 L8.5,16.5 L7,15 L9,13 Z
+            M13,14.5 H18 V16.5 H13 Z" />
 </vector>

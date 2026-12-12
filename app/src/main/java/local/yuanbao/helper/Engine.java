@@ -276,6 +276,7 @@ final class Engine {
                 }
                 return u;
             }
+            if(u.chatReady())learningDrafts.remember(u);
             String page=u.describe();
             if(!page.equals(lastPage)){
                 State.log(service,"前往福利中心："+page);
@@ -427,7 +428,11 @@ final class Engine {
         return null;
     }
 
-    void waitChat()throws Exception{
+    private Ui.LearningDrafts learningDrafts=new Ui.LearningDrafts();
+
+    void waitChat()throws Exception{waitChat(null);}
+
+    void waitChat(Ui.LearningTurn learning)throws Exception{
         long end=System.currentTimeMillis()+120000;
         long started=System.currentTimeMillis();
         int nullStreak=0;
@@ -435,13 +440,22 @@ final class Engine {
             Ui u=waitPage(6000);
             if(u!=null){
                 nullStreak=0;
-                if(u.welfare())return;
+                boolean welfare=u.welfare();
+                // A stale WebView frame after a card tap is not a return from chat.
+                if(learning!=null && learning.awaitingExit(welfare,System.currentTimeMillis()-started)){
+                    sleep(200);
+                    continue;
+                }
+                if(welfare)return;
+                if(learning!=null && sendLearningDraft(learning,u))continue;
                 if(u.chatReady()&&!u.generating()){
                     sleep(1400);
                     Ui next=waitPage(5000);
+                    if(learning!=null && sendLearningDraft(learning,next))continue;
                     if(next!=null&&(next.welfare()||(next.chatReady()&&!next.generating())))return;
                 }
             }else{
+                if(learning!=null)learning.closed=true;
                 nullStreak++;
                 if(nullStreak==2||nullStreak==4){
                     State.log(service,"等待生成自救：元宝不在前台，重新拉起元宝");
@@ -532,6 +546,9 @@ final class Engine {
         if(init.loginPage()||init.visitorHome()){
             throw new IllegalStateException("元宝未登录或登录已失效，请先在元宝内完成登录");
         }
+
+        learningDrafts=new Ui.LearningDrafts();
+        if(init.chatReady())learningDrafts.remember(init);
 
         // Fast passive account sync: match greeting nickname on current page, or sidebar nickname when 2 slots exist.
         if(hintProvider!=null&&!hintProvider.isEmpty()){
@@ -706,12 +723,13 @@ final class Engine {
             if(!initial.hasProgress()){
                 State.log(service,Rules.nameOf(id)+"：未显示次数上限，按单次任务直接执行");
                 Ui current=waitPage(4000);
+                Ui.LearningTurn turn=null;
                 if("same_template".equals(id))sameTemplate();
-                else if("fun".equals(id))fun(current);
+                else if("fun".equals(id))turn=fun(current);
                 else if("writing".equals(id))writing(0);
                 else if("photo_question".equals(id))photo();
                 else edit(0);
-                waitChat();
+                waitChat(turn);
                 center(false);
                 dismissOverlays();
                 return true;
@@ -734,13 +752,14 @@ final class Engine {
             if(p[0]>=p[1])return true;
 
             Ui current=waitPage(5000);
+            Ui.LearningTurn turn=null;
             if("same_template".equals(id))sameTemplate();
-            else if("fun".equals(id))fun(current);
+            else if("fun".equals(id))turn=fun(current);
             else if("writing".equals(id))writing(p[0]);
             else if("photo_question".equals(id))photo();
             else edit(p[0]);
 
-            waitChat();
+            waitChat(turn);
 
             int[] next=null;
             for(int verify=0;verify<3;verify++){
@@ -868,7 +887,7 @@ final class Engine {
         throw new IllegalStateException("连续尝试多个同款模版均被过滤，请检查忽略名单");
     }
 
-    void fun(Ui ui)throws Exception{
+    Ui.LearningTurn fun(Ui ui)throws Exception{
         long end=System.currentTimeMillis()+25000;int moves=0;boolean resetTop=false;
         while(System.currentTimeMillis()<end){
             if(dismissOverlays()){ui=waitPage(5000);continue;}
@@ -926,10 +945,11 @@ final class Engine {
                     return Math.abs(a.rect.top-b.rect.top)>Math.round(20*screen.density)?row:Integer.compare(a.rect.left,b.rect.left);
                 });
                 Ui.Node pick=cards.get(0);
-                State.log(service,"趣味问答：点击卡片提交");
+                State.log(service,"趣味问答：打开任务卡片");
                 boolean exactAsk=Rules.normalized(pick.text).equals("去提问")||Rules.normalized(pick.desc).equals("去提问");
+                Ui.LearningTurn turn=new Ui.LearningTurn(learningDrafts,pick);
                 tap(pick,exactAsk?.5f:.83f);
-                return;
+                return turn;
             }
             if(anchorVisible&&Rules.cardsBelowHeading(anchorBottom,screen.heightPixels)&&moves++<4){
                 State.log(service,"趣味问答：标题靠近底部，向上滚动显示卡片");
@@ -941,6 +961,21 @@ final class Engine {
             ui=waitPage(5000);
         }
         throw new IllegalStateException("趣味卡片未加载出来");
+    }
+
+    boolean sendLearningDraft(Ui.LearningTurn turn,Ui page)throws Exception{
+        Ui.Node send=turn.observe(page);
+        for(int i=0;send==null && !turn.closed && turn.candidate!=null && i<5;i++){
+            sleep(300);
+            send=turn.observe(read());
+        }
+        if(send==null){
+            if(turn.candidate!=null)turn.closed=true;
+            return false;
+        }
+        tapNode(send,.5f,false);
+        State.log(service,"趣味问答：检测到新预填题目，已点击发送，等待核验");
+        return true;
     }
 
     void writing(int done)throws Exception{
@@ -1058,17 +1093,35 @@ final class Engine {
     Ui openMall()throws Exception{
         Ui cur=waitPage(4000);
         if(cur!=null&&cur.mallPage())return cur;
-        center(false);
-        scrollWelfareToTop();
-        Ui top=waitPage(5000);
-        if(top!=null){
-            int pts=top.readPoints(metrics().heightPixels);
-            if(pts>=0)State.setLastPoints(service,pts);
-            Ui.Node mallBtn=top.either("兑换商城");
-            if(mallBtn==null)mallBtn=top.findContains("兑换商城");
-            if(mallBtn==null)throw new IllegalStateException("福利中心顶部未找到「兑换商城」入口");
-            State.log(service,"积分兑换：进入兑换商城");
-            tap(mallBtn);
+        Ui top=center(false);
+        int height=metrics().heightPixels;
+        String previous=null;
+        int unchanged=0;
+        int moves=0;
+        boolean finalRead=false;
+        while(true){
+            if(top!=null && top.mallPage())return top;
+            Ui.Node entry=top==null?null:top.mallEntry(height);
+            if(entry!=null){
+                int pts=top.readPoints(height);
+                if(pts>=0)State.setLastPoints(service,pts);
+                State.log(service,"积分兑换：进入兑换商城（回滑 "+moves+" 次）");
+                tap(entry);
+                break;
+            }
+            if(finalRead)throw new IllegalStateException("回滑 "+moves+" 次后仍未找到「兑换商城」入口");
+            String current=top==null?"":top.stableDescribe();
+            unchanged=!current.isEmpty() && current.equals(previous)?unchanged+1:0;
+            if(moves>=5 || unchanged>=2 || top==null || !top.welfare()){
+                // One last WebView refresh without swiping on an unrelated page.
+                finalRead=true;
+                sleep(500);
+            }else{
+                previous=current;
+                swipeDown();
+                moves++;
+            }
+            top=waitPage(4000);
         }
         long end=System.currentTimeMillis()+10000;
         while(System.currentTimeMillis()<end){

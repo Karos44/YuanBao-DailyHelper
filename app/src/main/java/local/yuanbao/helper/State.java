@@ -283,12 +283,20 @@ final class State {
         }catch(Exception e){log(c,"报告已保存，请从通知打开助手查看。");}
     }
     static void channel(Context c){
-        c.getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"每日任务",NotificationManager.IMPORTANCE_LOW));
+        NotificationManager manager=c.getSystemService(NotificationManager.class);
+        if(manager.getNotificationChannel(CHANNEL)!=null)return;
+        // Honor hides low-importance notifications from the status bar.
+        NotificationChannel tasks=new NotificationChannel(CHANNEL,"每日任务",NotificationManager.IMPORTANCE_DEFAULT);
+        tasks.setSound(null,null);
+        tasks.enableVibration(false);
+        manager.createNotificationChannel(tasks);
     }
     static void notify(Context c,String message,boolean running){
         channel(c);
         PendingIntent open=PendingIntent.getActivity(c,1,new Intent(c,MainActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b=new Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_notify).setContentTitle("元宝助手")
+        Notification.Builder b=new Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_daily_logo)
+            .setColor(0xFF6943C9)
+            .setContentTitle("元宝助手")
             .setContentText(message).setStyle(new Notification.BigTextStyle().bigText(message)).setContentIntent(open).setOngoing(running).setOnlyAlertOnce(true);
         if(running){
             PendingIntent stop=PendingIntent.getBroadcast(c,2,new Intent(c,TaskReceiver.class).setAction(TaskReceiver.STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);

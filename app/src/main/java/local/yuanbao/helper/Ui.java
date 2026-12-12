@@ -6,7 +6,7 @@ import java.util.*;
 
 final class Ui {
     static class Node {
-        String text,desc,cls,id;boolean enabled,clickable,visible;Rect rect=new Rect();Node parent;
+        String text,desc,cls,id;boolean enabled,clickable,visible,hint,password;Rect rect=new Rect();Node parent;
         List<Node> children=new ArrayList<>();
         boolean shown(){return enabled&&visible&&rect.width()>0&&rect.height()>0&&rect.left>=0&&rect.top>=0;}
     }
@@ -52,6 +52,7 @@ final class Ui {
         if(depth>65||nodes.size()>5000)return;
         Node n=new Node();n.text=value(info.getText());n.desc=value(info.getContentDescription());
         n.cls=value(info.getClassName());n.id=info.getViewIdResourceName();n.parent=parent;
+        n.hint=info.isShowingHintText();n.password=info.isPassword();
         n.enabled=info.isEnabled();n.clickable=info.isClickable();n.visible=info.isVisibleToUser();info.getBoundsInScreen(n.rect);
         nodes.add(n);if(parent!=null)parent.children.add(n);
         for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo child=info.getChild(i);if(child!=null){copy(child,n,depth+1);child.recycle();}}
@@ -272,6 +273,18 @@ final class Ui {
             ||contains("拍摄题目生成结果")
             ||contains("使用P图能力生成结果")
             ||(has("兑换商城")&&has("奖品记录")&&contains("规则"));
+    }
+    // The daily sign-in card can be visible while the wallet is still above the viewport.
+    Node mallEntry(int height){
+        Node best=null;
+        for(Node n:nodes){
+            if(!n.shown() || n.rect.centerY()>=height)continue;
+            String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+            if(t.equals("兑换商城") || d.equals("兑换商城"))return n;
+            if((t.contains("兑换商城") || d.contains("兑换商城")) &&
+                (best==null || (n.clickable && !best.clickable)))best=n;
+        }
+        return best;
     }
     boolean atWelfareTop(){
         return contains("每日问元宝")||contains("签到提醒");
@@ -583,6 +596,78 @@ final class Ui {
             }
         }
         return "";
+    }
+    Node composer(){
+        Node editor=null;
+        for(Node n:nodes){
+            if(!n.shown() || !"android.widget.EditText".equals(n.cls))continue;
+            if(editor!=null || n.password)return null;
+            editor=n;
+        }
+        return editor;
+    }
+
+    // Per-account, in-memory only. Never put draft text in diagnostic messages.
+    static class LearningDrafts {
+        final Set<String> seen=new HashSet<>();
+        boolean observed;
+        void remember(Ui page){
+            Node editor=page.composer();
+            if(editor==null)return;
+            observed=true;
+            if(!editor.hint)seen.add(Rules.normalized(editor.text));
+        }
+    }
+
+    // One opportunity to submit per card. Automatic generation permanently disarms it.
+    static class LearningTurn {
+        final LearningDrafts drafts;
+        final String card;
+        String candidate;
+        boolean closed;
+        LearningTurn(LearningDrafts drafts,Node pick){
+            this.drafts=drafts;
+            card=Rules.normalized(pick.text+" "+pick.desc);
+        }
+        private boolean leftWelfare;
+        boolean awaitingExit(boolean welfare,long elapsedMs){
+            if(!welfare)leftWelfare=true;
+            return !closed && !leftWelfare && elapsedMs<3500;
+        }
+        Node observe(Ui page){
+            if(closed)return null;
+            if(page==null || page.generating() || page.loginPage() || page.drawerOpen() || page.welfare()){
+                closed=true;
+                return null;
+            }
+            Node editor=page.composer();
+            if(editor==null || editor.hint || editor.text.trim().isEmpty()){
+                if(candidate!=null)closed=true;
+                return null;
+            }
+            String key=Rules.normalized(editor.text);
+            if(drafts.seen.contains(key) || (candidate!=null && !candidate.equals(editor.text))){
+                closed=true;
+                return null;
+            }
+            if(!drafts.observed && (key.length()<6 || !card.contains(key)))return null;
+            if(candidate==null){
+                candidate=editor.text;
+                return null;
+            }
+            Node send=null;
+            for(Node n:page.nodes){
+                if(!n.shown() || !n.clickable || !("发送消息".equals(n.desc) || "发送消息".equals(n.text) || "发送".equals(n.desc) || "发送".equals(n.text)))continue;
+                if(n.rect.centerX()<=editor.rect.centerX() || n.rect.top>=editor.rect.bottom || n.rect.bottom<=editor.rect.top)continue;
+                if(send!=null)return null;
+                send=n;
+            }
+            if(send!=null){
+                closed=true;
+                drafts.seen.add(key);
+            }
+            return send;
+        }
     }
     boolean generating(){
         for(Node n:nodes)if(n.shown()&&(n.desc.contains("中断模型回复")||n.desc.contains("停止生成")||n.desc.contains("停止回答")))return true;

@@ -18,6 +18,59 @@ public class UiTest {
         ok(chat.chatReady());ok(!chat.drawerOpen());ok(!chat.loading());
         ok(chat.findWelfarePill(1600)==pill);
 
+        Ui learning=new Ui();
+        Ui.Node draft=add(learning,"帮我解释”abandon“的含义","","android.widget.EditText",1200);
+        Ui.Node send=add(learning,"","发送消息","android.widget.Button",1200);
+        send.clickable=true;
+        send.rect=new Rect(550,1200,610,1248);
+        Ui.Node card=add(new Ui(),"去翻译","","android.widget.Button",300);
+        Ui.LearningDrafts history=new Ui.LearningDrafts();
+        Ui.LearningTurn slow=new Ui.LearningTurn(history,card);
+        ok(slow.awaitingExit(true,0));
+        ok(slow.awaitingExit(true,1800));
+        ok(!slow.awaitingExit(false,2000));
+        ok(!slow.awaitingExit(true,2400)); // A genuine return should not wait.
+        ok(!new Ui.LearningTurn(history,card).awaitingExit(true,3500));
+        Ui.LearningTurn unknown=new Ui.LearningTurn(history,card);
+        ok(unknown.observe(learning)==null && unknown.observe(learning)==null);
+        history.remember(chat);
+        Ui.LearningTurn translation=new Ui.LearningTurn(history,card);
+        ok(translation.observe(learning)==null);
+        ok(translation.observe(learning)==send);
+        ok(translation.observe(learning)==null);
+        Ui.LearningTurn repeat=new Ui.LearningTurn(history,card);
+        ok(repeat.observe(learning)==null && repeat.closed);
+
+        card.text="去转述";
+        draft.text="把这句话换个说法";
+        Ui.LearningTurn future=new Ui.LearningTurn(history,card);
+        send.enabled=false;
+        ok(future.observe(learning)==null && future.observe(learning)==null);
+        send.enabled=true;
+        ok(future.observe(learning)==send);
+        draft.text="我的私人草稿";
+        history.remember(learning);
+        Ui.LearningTurn prior=new Ui.LearningTurn(history,card);
+        ok(prior.observe(learning)==null && prior.closed);
+        draft.text="新的预填题目";
+        Ui.LearningTurn changed=new Ui.LearningTurn(history,card);
+        ok(changed.observe(learning)==null);
+        draft.text="中途修改过的文字";
+        ok(changed.observe(learning)==null && changed.closed);
+        Ui.LearningTurn hint=new Ui.LearningTurn(history,card);
+        draft.hint=true;
+        ok(hint.observe(learning)==null && hint.observe(learning)==null);
+        draft.hint=false;
+        card.desc=draft.text;
+        Ui.LearningTurn exact=new Ui.LearningTurn(new Ui.LearningDrafts(),card);
+        ok(exact.observe(learning)==null && exact.observe(learning)==send);
+        Ui.LearningTurn automatic=new Ui.LearningTurn(history,card);
+        ok(automatic.observe(learning)==null);
+        Ui.Node stop=add(learning,"","停止生成","android.view.View",800);
+        ok(automatic.observe(learning)==null && automatic.closed);
+        stop.visible=false;
+        ok(automatic.observe(learning)==null);
+
         // Sidebar drawer open.
         Ui drawer=new Ui();add(drawer,"","搜索","android.view.View",80);
         add(drawer,"福利中心","","android.widget.TextView",367);
@@ -156,6 +209,17 @@ public class UiTest {
         add(topPts,"奖品记录","","android.widget.TextView",160);
         add(topPts,"20500","","android.widget.TextView",220);
         ok(topPts.readPoints(1600)==20500);
+        Ui partial=new Ui();
+        add(partial,"每日问元宝得积分","","android.widget.TextView",100);
+        add(partial,"签到提醒","","android.widget.TextView",160);
+        ok(partial.atWelfareTop() && partial.mallEntry(1600)==null);
+        Ui.Node wallet=add(partial,"","兑换商城","android.view.View",1700);
+        ok(partial.mallEntry(1600)==null);
+        wallet.rect=new Rect(800,180,1050,240);
+        ok(partial.mallEntry(1600)==wallet);
+        wallet.visible=false;
+        ok(partial.mallEntry(1600)==null);
+        ok(topPts.mallEntry(1600)!=null);
 
         System.out.println(checks+" UI self-healing & skill-discovery checks passed");
     }
