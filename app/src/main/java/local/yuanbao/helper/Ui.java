@@ -9,6 +9,14 @@ final class Ui {
         String text,desc,cls,id;boolean enabled,clickable,visible,hint,password;Rect rect=new Rect();Node parent;
         List<Node> children=new ArrayList<>();
         boolean shown(){return enabled&&visible&&rect.width()>0&&rect.height()>0&&rect.left>=0&&rect.top>=0;}
+        boolean onScreen(int screenWidth,int screenHeight){
+            return shown()&&rect.centerX()>2&&rect.centerX()<screenWidth-2&&rect.centerY()>2&&rect.centerY()<screenHeight-2;
+        }
+        String brief(){
+            String lbl=!text.isEmpty()?text:desc;
+            if(lbl.length()>16)lbl=lbl.substring(0,16)+"…";
+            return (lbl.isEmpty()?cls:lbl)+"["+rect.centerX()+","+rect.centerY()+"]";
+        }
     }
     List<Node> nodes=new ArrayList<>();
     static String value(CharSequence c){return c==null?"":c.toString();}
@@ -174,7 +182,26 @@ final class Ui {
         }
         return best;
     }
-    Node findDailyAskButton(){
+    Node findSidebarWelfareEntry(int screenWidth,int screenHeight){
+        LinkedHashMap<String,Node> uniq=new LinkedHashMap<>();
+        for(Node n:findAll("福利中心",false))uniq.put(n.rect.toShortString(),n);
+        for(Node n:findAll("福利中心",true))uniq.putIfAbsent(n.rect.toShortString(),n);
+        Node best=null;
+        for(Node n:uniq.values()){
+            if(!n.onScreen(screenWidth,screenHeight))continue;
+            if(n.rect.centerX()<screenWidth*0.80f&&n.rect.top<screenHeight*0.78f){
+                if(best==null||(n.clickable&&!best.clickable)||(n.clickable==best.clickable&&n.rect.top<best.rect.top))best=n;
+            }
+        }
+        if(best!=null)return best;
+        for(Node n:uniq.values()){
+            if(!n.onScreen(screenWidth,screenHeight))continue;
+            if(best==null||(n.clickable&&!best.clickable)||(n.clickable==best.clickable&&n.rect.top<best.rect.top))best=n;
+        }
+        return best!=null?best:either("福利中心");
+    }
+    Node findDailyAskButton(){return findDailyAskButton(0,0);}
+    Node findDailyAskButton(int screenWidth,int screenHeight){
         int dailyY=-1,funY=Integer.MAX_VALUE;
         for(Node n:nodes){
             if(!n.shown())continue;
@@ -183,16 +210,35 @@ final class Ui {
             if((t.contains("趣问元宝")||t.contains("点击查看趣味内容")||t.contains("做同款模版")||t.contains("试试大家都在玩的模版"))&&n.rect.top<funY)funY=n.rect.top;
         }
         if(dailyY<0)return null;
-        Node best=null;int bestDist=Integer.MAX_VALUE;
-        List<Node> asks=new ArrayList<>(findAll("去提问",false));
-        asks.addAll(findAll("去提问",true));
+        LinkedHashMap<String,Node> uniq=new LinkedHashMap<>();
+        for(Node n:findAll("去提问",false))uniq.put(n.rect.toShortString(),n);
+        for(Node n:findAll("去提问",true))uniq.putIfAbsent(n.rect.toShortString(),n);
         int maxDist=funY<Integer.MAX_VALUE?Math.max(500,funY-dailyY):900;
-        for(Node n:asks){
-            if(n.rect.top>=funY)continue;
-            int dist=Math.abs(n.rect.centerY()-dailyY);
-            if(dist<maxDist&&dist<bestDist){best=n;bestDist=dist;}
+        boolean checkBounds=screenWidth>0&&screenHeight>0;
+        Node best=null;
+        for(Node n:uniq.values()){
+            if(n.rect.top>=funY || Math.abs(n.rect.centerY()-dailyY)>=maxDist)continue;
+            // Only the unbounded overload may return a scroll hint or progress marker.
+            if(checkBounds && (!n.onScreen(screenWidth,screenHeight)
+                    || n.rect.top<screenHeight*.08f || n.rect.bottom>screenHeight*.94f))continue;
+            if(best==null || preferDailyAsk(n,best,dailyY))best=n;
         }
         return best;
+    }
+    private static boolean preferDailyAsk(Node n,Node best,int dailyY){
+        Rect a=n.rect,b=best.rect;
+        // WebViews often expose a clickable row and a non-clickable label inside it.
+        if(a.left>=b.left && a.right<=b.right && a.centerY()>=b.top && a.centerY()<b.bottom
+                && a.width()<b.width())return true;
+        if(b.left>=a.left && b.right<=a.right && b.centerY()>=a.top && b.centerY()<a.bottom
+                && b.width()<a.width())return false;
+        int delta=Math.abs(a.centerY()-dailyY)-Math.abs(b.centerY()-dailyY);
+        if(Math.abs(delta)>40)return delta<0;
+        if(a.width()!=b.width())return a.width()<b.width();
+        return n.clickable && !best.clickable;
+    }
+    Node dailyChatComposer(){
+        return !welfare() && !mallPage() && chatReady()?composer():null;
     }
     boolean dailyCompleted(){
         int dailyY=-1,funY=Integer.MAX_VALUE;
@@ -309,11 +355,15 @@ final class Ui {
                 if(btn!=null)return btn;
             }
         }
+        boolean inWelfareOrMall=welfare()||mallPage();
         boolean hasRewardText=false;
         for(Node n:nodes){
             if(!n.shown())continue;
             String t=Rules.normalized(n.text);
-            if(t.matches(".*\\d+积分.*")||t.contains("恭喜获得")||t.contains("恭喜完成")||t.contains("任务完成")||t.contains("签到成功")||t.contains("领取成功")){
+            if(t.contains("恭喜获得")||t.contains("恭喜完成")||t.contains("签到成功")||t.contains("领取成功")||t.contains("开心收下")){
+                hasRewardText=true;break;
+            }
+            if(!inWelfareOrMall&&(t.matches(".*\\d+积分.*")||t.contains("任务完成"))){
                 hasRewardText=true;break;
             }
         }

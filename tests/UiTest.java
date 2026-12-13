@@ -221,6 +221,79 @@ public class UiTest {
         ok(partial.mallEntry(1600)==null);
         ok(topPts.mallEntry(1600)!=null);
 
+        // Normal Welfare Center with "5000积分" and a "关闭" button must not false-trigger reward popup close.
+        Ui welfareWithClose=new Ui();
+        add(welfareWithClose,"每日问元宝得积分","","android.widget.TextView",360);
+        add(welfareWithClose,"5000积分","","android.widget.TextView",180);
+        add(welfareWithClose,"关闭","","android.widget.Button",90);
+        ok(welfareWithClose.welfare());
+        ok(welfareWithClose.findRewardCloseButton()==null);
+
+        // Real reward popup overlaying Welfare Center must still be detected and closed.
+        Ui welfarePopup=new Ui();
+        add(welfarePopup,"每日问元宝得积分","","android.widget.TextView",360);
+        add(welfarePopup,"恭喜获得 1500积分","","android.widget.TextView",700);
+        Ui.Node popupClose=add(welfarePopup,"关闭","","android.widget.Button",1200);
+        ok(welfarePopup.findRewardCloseButton()==popupClose);
+
+        // Sidebar welfare entry prefers sidebar item over underlying chat bottom pill.
+        Ui dualWelfare=new Ui();
+        add(dualWelfare,"","搜索","android.view.View",80);
+        add(dualWelfare,"创建分组","","android.widget.TextView",900);
+        Ui.Node sideEntry=add(dualWelfare,"福利中心","","android.widget.TextView",367);
+        sideEntry.rect=new Rect(40,367,420,427);
+        sideEntry.clickable=true;
+        Ui.Node bgPill=add(dualWelfare,"福利中心","","android.widget.TextView",1329);
+        bgPill.rect=new Rect(300,1329,560,1389);
+        ok(dualWelfare.drawerOpen());
+        ok(dualWelfare.findSidebarWelfareEntry(720,1600)==sideEntry);
+
+        // Daily ask button prefers safe-viewport narrower button over off-screen or full-width wrapper, and onScreen checks bounds.
+        Ui askFilter=new Ui();
+        add(askFilter,"每日问元宝得积分","","android.widget.TextView",360);
+        Ui.Node offAsk=add(askFilter,"去提问","","android.widget.TextView",1580);
+        offAsk.rect=new Rect(48,1580,260,1650);
+        ok(!offAsk.onScreen(720,1600));
+        Ui.Node wrapperAsk=add(askFilter,"去提问","","android.view.View",380);
+        wrapperAsk.rect=new Rect(24,360,696,460);
+        Ui.Node narrowAsk=add(askFilter,"去提问","","android.widget.Button",380);
+        narrowAsk.rect=new Rect(500,380,660,440);
+        narrowAsk.clickable=true;
+        ok(narrowAsk.onScreen(720,1600));
+        ok(askFilter.findDailyAskButton(720,1600)==narrowAsk);
+        // The reported WebView variant exposes a clickable row and a plain text child.
+        wrapperAsk.clickable=true;
+        narrowAsk.clickable=false;
+        narrowAsk.cls="android.widget.TextView";
+        ok(askFilter.findDailyAskButton(720,1600)==narrowAsk);
+        askFilter.nodes.remove(wrapperAsk);
+        askFilter.nodes.add(wrapperAsk);
+        ok(askFilter.findDailyAskButton(720,1600)==narrowAsk);
+        askFilter.nodes.remove(wrapperAsk);
+        narrowAsk.rect=new Rect(730,380,890,440);
+        ok(askFilter.findDailyAskButton(720,1600)==null);
+        ok(askFilter.findDailyAskButton()==narrowAsk);
+        narrowAsk.rect=new Rect(500,65,660,125);
+        ok(askFilter.findDailyAskButton(720,1600)==null);
+        narrowAsk.rect=new Rect(500,380,660,440);
+        ok(askFilter.findDailyAskButton(720,1600)==narrowAsk);
+        ok(top.findDailyAskButton(720,1600)==dailyBtn);
+        ok(hiDpiDaily.findDailyAskButton(1080,2400)==hiAsk);
+
+        Ui transition=new Ui();
+        add(transition,"活动小窗","","android.view.View",360);
+        ok(!transition.welfare() && transition.dailyChatComposer()==null);
+        ok(new Ui().dailyChatComposer()==null);
+        ok(drawer.dailyChatComposer()==null);
+        ok(chat.dailyChatComposer()==chat.composer() && chat.composer()!=null);
+        Ui mixed=new Ui();
+        add(mixed,"","抽屉页入口","android.view.View",95);
+        add(mixed,"每日问元宝得积分","","android.widget.TextView",360);
+        add(mixed,"","","android.widget.EditText",1350);
+        ok(mixed.chatReady() && mixed.dailyChatComposer()==null);
+        ok(askFilter.dailyChatComposer()==null);
+
+
         System.out.println(checks+" UI self-healing & skill-discovery checks passed");
     }
 }

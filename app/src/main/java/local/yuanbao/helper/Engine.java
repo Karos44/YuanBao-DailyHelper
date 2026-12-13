@@ -26,6 +26,10 @@ final class Engine {
     private String lastTemplateTitle="";
     private boolean awaitingExternalAuth=false;
     private long lastBringForwardMs=0;
+    private String lastOverlayKey="";
+    private int overlayStreak=0;
+    private String mutedOverlayKey="";
+    private long overlayMutedUntil=0;
 
     Engine(TaskService s){service=s;}
 
@@ -60,14 +64,39 @@ final class Engine {
         if(u!=null){
             Ui.Node close=u.findRewardCloseButton();
             if(close!=null){
-                State.log(service,"弹窗自愈：识别到奖励/提示关闭按钮，点击关闭");
-                tapNode(close,.5f,false);
-                service.clearRewardCache();
-                sleep(600);
-                return true;
+                String key=close.brief();
+                if(!key.equals(mutedOverlayKey)||System.currentTimeMillis()>=overlayMutedUntil){
+                    overlayStreak=key.equals(lastOverlayKey)?overlayStreak+1:1;
+                    lastOverlayKey=key;
+                    if(overlayStreak==1){
+                        State.log(service,"弹窗自愈：识别到奖励/提示关闭按钮（"+key+"），点击关闭");
+                        tapNode(close,.5f,false);
+                    }else if(overlayStreak==2){
+                        State.log(service,"弹窗自愈：首次关闭未生效（"+key+"），改用无障碍点击");
+                        if(!tapNative(close))tapGesture(close);
+                    }else if(overlayStreak==3){
+                        State.log(service,"弹窗自愈：关闭按钮无响应（"+key+"），改用返回键关闭");
+                        pressBack();
+                    }else{
+                        State.log(service,"弹窗自愈：目标持续未消失（"+key+"），暂跳过该控件 25 秒以防死循环");
+                        mutedOverlayKey=key;
+                        overlayMutedUntil=System.currentTimeMillis()+25_000L;
+                        overlayStreak=0;
+                        lastOverlayKey="";
+                        return false;
+                    }
+                    service.clearRewardCache();
+                    sleep(600);
+                    return true;
+                }
+            }else{
+                overlayStreak=0;
+                lastOverlayKey="";
             }
         }
         if(service.rewardVisible()){
+            overlayStreak=0;
+            lastOverlayKey="";
             check();
             if(read()==null)return false;
             DisplayMetrics dm=metrics();
@@ -78,11 +107,15 @@ final class Engine {
             return true;
         }
         if(u!=null&&u.hasRewardPopupText()){
+            overlayStreak=0;
+            lastOverlayKey="";
             State.log(service,"弹窗自愈：通用返回键关闭积分提示窗");
             pressBack();
             service.clearRewardCache();
             return true;
         }
+        overlayStreak=0;
+        lastOverlayKey="";
         return false;
     }
 
@@ -132,6 +165,18 @@ final class Engine {
 
     void tap(Ui.Node n)throws Exception{tapNode(n,.5f,true);}
     void tap(Ui.Node n,float y)throws Exception{tapNode(n,y,true);}
+    boolean tapNative(Ui.Node n)throws Exception{
+        if(n==null)return false;
+        final Ui.Node target=n;
+        Boolean clicked=service.onMain(()->{
+            AccessibilityNodeInfo root=Ui.targetRoot(service);
+            if(root==null)return false;
+            try{return Ui.nativeClick(root,target);}finally{root.recycle();}
+        });
+        if(Boolean.TRUE.equals(clicked)){sleep(750);return true;}
+        return false;
+    }
+
     /** Direct touch-gesture tap for WebView buttons whose parent swallows Accessibility ACTION_CLICK. */
     void tapGesture(Ui.Node n)throws Exception{
         if(n==null||!n.shown())throw new IllegalStateException("目标按钮不可见");
@@ -141,6 +186,8 @@ final class Engine {
             Ui.Node updated=latest.current(n);
             if(updated!=null)n=updated;
         }
+        DisplayMetrics dm=metrics();
+        if(!n.onScreen(dm.widthPixels,dm.heightPixels)&&tapNative(n))return;
         service.gesture(n.rect.exactCenterX(),n.rect.exactCenterY(),n.rect.exactCenterX(),n.rect.exactCenterY(),70);
         sleep(800);
     }
@@ -165,13 +212,7 @@ final class Engine {
             if(service.tryGesture(tx,ty,tx,ty,65)){sleep(750);return;}
         }
         // Fallback to native accessibility click (or primary path for EditText focus).
-        final Ui.Node target=n;
-        Boolean clicked=service.onMain(()->{
-            AccessibilityNodeInfo root=Ui.targetRoot(service);
-            if(root==null)return false;
-            try{return Ui.nativeClick(root,target);}finally{root.recycle();}
-        });
-        if(Boolean.TRUE.equals(clicked)){sleep(750);return;}
+        if(tapNative(n))return;
         if(inScreen){
             service.gesture(tx,ty,tx,ty,70);
             sleep(750);
@@ -250,7 +291,7 @@ final class Engine {
     }
 
     Ui center(boolean forceReenter)throws Exception{
-        int nullCount=0,pillTries=0,reenterDone=0,stuckCount=0;
+        int nullCount=0,pillTries=0,reenterDone=0,stuckCount=0,drawerClickTries=0;
         String lastPage="";
         for(int i=0;i<26;i++){
             check();
@@ -316,11 +357,25 @@ final class Engine {
                 pressBack();continue;
             }
             if(u.drawerOpen()){
-                Ui.Node entry=u.either("福利中心");
+                DisplayMetrics dm=metrics();
+                Ui.Node entry=u.findSidebarWelfareEntry(dm.widthPixels,dm.heightPixels);
                 if(entry!=null){
-                    State.log(service,"进入福利中心：点击侧边栏入口");
-                    tap(entry);sleep(800);continue;
+                    drawerClickTries++;
+                    if(drawerClickTries==1){
+                        State.log(service,"进入福利中心：点击侧边栏入口");
+                        tap(entry);sleep(800);continue;
+                    }else if(drawerClickTries==2){
+                        State.log(service,"进入福利中心：侧边栏入口未跳转（"+entry.brief()+"），改用无障碍点击");
+                        if(!tapNative(entry))tapGesture(entry);
+                        sleep(800);continue;
+                    }else{
+                        State.log(service,"页面恢复：侧边栏入口多次点击无响应（"+entry.brief()+"），关闭侧边栏重试");
+                        drawerClickTries=0;
+                        pressBack();sleep(600);continue;
+                    }
                 }
+            }else{
+                drawerClickTries=0;
             }
             Ui.Node drawer=u.either("抽屉页入口");
             if(drawer!=null){
@@ -662,39 +717,79 @@ final class Engine {
 
     String format(int done,int total){return done+"/"+total;}
 
+    boolean waitDailyChat(long timeoutMs)throws Exception{
+        long end=System.currentTimeMillis()+timeoutMs;
+        while(System.currentTimeMillis()<end){
+            Ui cur=waitPage(2000);
+            if(cur!=null && cur.dailyChatComposer()!=null)return true;
+            sleep(350);
+        }
+        return false;
+    }
+
+    boolean openDailyChat(Ui page)throws Exception{
+        for(int step=0;step<3;step++){
+            if(page==null)return false;
+            if(page.dailyChatComposer()!=null)return step>0;
+            DisplayMetrics dm=metrics();
+            Ui.Node ask=page.findDailyAskButton(dm.widthPixels,dm.heightPixels);
+            if(ask==null && step==0){
+                Ui.Node hint=page.findDailyAskButton();
+                if(hint==null)return false;
+                if(hint.rect.bottom>dm.heightPixels*.94f)swipeUp();
+                else if(hint.rect.top<dm.heightPixels*.08f)swipeDown();
+                else return false;
+                page=waitPage(3000);
+                if(page==null)return false;
+                dm=metrics();
+                ask=page.findDailyAskButton(dm.widthPixels,dm.heightPixels);
+            }
+            if(ask==null)return false;
+            check();
+            if(step==1){
+                State.log(service,"每日提问：未进入聊天页，改用无障碍点击（"+ask.brief()+"）");
+                if(tapNative(ask) && waitDailyChat(3500))return true;
+            }else{
+                float x=step==2 && ask.rect.width()>dm.widthPixels*.5f
+                    ?ask.rect.left+ask.rect.width()*.85f:ask.rect.exactCenterX();
+                float y=ask.rect.exactCenterY();
+                if(x<=2 || x>=dm.widthPixels-2 || y<=2 || y>=dm.heightPixels-2)return false;
+                service.gesture(x,y,x,y,step==0?70:110);
+                sleep(800);
+                if(waitDailyChat(step==0?5000:4000))return true;
+            }
+            // A failed click can move the page. Never reuse coordinates from the previous frame.
+            if(step<2)page=waitPage(3000);
+        }
+        return false;
+    }
+
     boolean runDaily()throws Exception{
         for(int attempt=0;attempt<2;attempt++){
-            Ui u=center(attempt>0);
+            center(attempt>0);
             scrollWelfareToTop();
-            u=waitPage(5000);
+            Ui u=waitPage(5000);
             if(u!=null&&u.dailyCompleted())return true;
-            Ui.Node ask=u!=null?u.findDailyAskButton():null;
-            if(ask==null){
-                State.log(service,"每日提问：未找到顶部去提问按钮，重新确认状态");
-                if(u!=null&&u.dailyCompleted())return true;
+            if(!openDailyChat(u)){
+                Ui latest=read();
+                if(latest!=null && latest.dailyCompleted())return true;
+                State.log(service,"每日提问：未找到可点的去提问按钮或未进入聊天页");
+                if(attempt==1)throw new IllegalStateException("去提问未进入可输入的聊天页");
                 continue;
             }
-            tapGesture(ask);
-            // Confirm we actually left Welfare Center into Chat before waiting for input box.
-            long leaveEnd=System.currentTimeMillis()+5000;
-            boolean leftWelfare=false;
-            while(System.currentTimeMillis()<leaveEnd){
-                Ui cur=waitPage(2000);
-                if(cur!=null&&!cur.welfare()){leftWelfare=true;break;}
-                sleep(350);
-            }
-            if(!leftWelfare){
-                State.log(service,"每日提问：去提问未跳转，重试点击");
-                Ui retryUi=waitPage(3000);
-                Ui.Node ask2=retryUi!=null?retryUi.findDailyAskButton():null;
-                if(ask2!=null)tapGesture(ask2);
-                else continue;
-            }
             waitChat();
-            Ui.Node inputBox=find("发消息或按住说话...",true,12000,0);
-            if(inputBox!=null)tap(inputBox);
+            Ui chat=read();
+            Ui.Node inputBox=chat==null?null:chat.dailyChatComposer();
+            if(inputBox==null || chat.generating())continue;
+            tapNode(inputBox,.5f,false);
+            Ui focused=read();
+            if(focused==null || focused.dailyChatComposer()==null || focused.generating())continue;
             input("请分享一个今天可以实践的生活小建议。");
-            tap(findOrThrow("发送消息",true,12000,0));
+            Ui.Node sendBtn=find("发送消息",true,8000,0);
+            if(sendBtn==null)sendBtn=find("发送消息",false,2000,0);
+            if(sendBtn==null)sendBtn=find("发送",false,2000,0);
+            if(sendBtn==null)throw new IllegalStateException("未找到按钮：发送消息");
+            tap(sendBtn);
             waitChat();
 
             // Check completion; if WebView hasn't refreshed yet, wait and force re-enter once.
