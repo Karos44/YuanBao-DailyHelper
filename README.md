@@ -7,7 +7,7 @@
 基于 Android 原生无障碍服务的腾讯元宝每日积分与自动兑换助手 · 纯净开源 · 本地运行
 
 <p align="center" style="display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: wrap;">
-  <a href="https://github.com/Karos44/YuanBao-DailyHelper/releases/latest"><img src="https://img.shields.io/badge/Version-v1.0.4-3B82F6?style=flat-square" height="20" alt="Version" style="display: inline-block; vertical-align: middle;" /></a>
+  <a href="https://github.com/Karos44/YuanBao-DailyHelper/releases/latest"><img src="https://img.shields.io/badge/Version-v1.0.5-3B82F6?style=flat-square" height="20" alt="Version" style="display: inline-block; vertical-align: middle;" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" height="20" alt="License: MIT" style="display: inline-block; vertical-align: middle;" /></a>
   <a href="https://linux.do/"><img src="https://img.shields.io/badge/Community-LINUX%20DO-06B6D4?style=flat-square" height="20" alt="LINUX DO" style="display: inline-block; vertical-align: middle;" /></a>
   <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-A78BFA?style=flat-square" height="20" alt="Platform" style="display: inline-block; vertical-align: middle;" />
@@ -100,6 +100,7 @@ python test.py
 - 本项目基于 [MIT License](LICENSE) 开源，内嵌开源字体 `Noto Sans SC` 遵循 SIL Open Font License 1.1。
 - 如在特定机型或元宝新版本上遇到界面适配问题，欢迎附带「运行记录 → 一键复制」日志提交 Issue 或 PR。
 - 本项目仅供个人学习 Android 无障碍服务与 UI 自动化技术之用，请遵守目标应用的用户协议与活动规则，因使用本项目产生的任何风险由使用者自行承担。
+- **账号风控提示**：本项目原理接近基于 Android 无障碍服务的定时连点器，通过模拟常规点击与输入执行日常任务。目前作者自用账号尚未触发异常或封禁，但是否会引起平台风控、限制领奖或封号的概率未知，请各位自行评估风险、酌情使用。
 
 
 

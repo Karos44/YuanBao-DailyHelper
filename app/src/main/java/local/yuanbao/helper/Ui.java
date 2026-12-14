@@ -6,7 +6,7 @@ import java.util.*;
 
 final class Ui {
     static class Node {
-        String text,desc,cls,id;boolean enabled,clickable,visible,hint,password;Rect rect=new Rect();Node parent;
+        String text,desc,cls,id;boolean enabled,clickable,visible,hint,password,focused;Rect rect=new Rect();Node parent;
         List<Node> children=new ArrayList<>();
         boolean shown(){return enabled&&visible&&rect.width()>0&&rect.height()>0&&rect.left>=0&&rect.top>=0;}
         boolean onScreen(int screenWidth,int screenHeight){
@@ -60,7 +60,7 @@ final class Ui {
         if(depth>65||nodes.size()>5000)return;
         Node n=new Node();n.text=value(info.getText());n.desc=value(info.getContentDescription());
         n.cls=value(info.getClassName());n.id=info.getViewIdResourceName();n.parent=parent;
-        n.hint=info.isShowingHintText();n.password=info.isPassword();
+        n.focused=info.isFocused();n.hint=info.isShowingHintText();n.password=info.isPassword();
         n.enabled=info.isEnabled();n.clickable=info.isClickable();n.visible=info.isVisibleToUser();info.getBoundsInScreen(n.rect);
         nodes.add(n);if(parent!=null)parent.children.add(n);
         for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo child=info.getChild(i);if(child!=null){copy(child,n,depth+1);child.recycle();}}
@@ -655,6 +655,258 @@ final class Ui {
             editor=n;
         }
         return editor;
+    }
+    // Never treat selectable answer text as a message field, even if it advertises SET_TEXT.
+    Node inputEditor(){
+        Node focused=null;
+        for(Node n:nodes){
+            if(!n.shown()||!n.focused||!"android.widget.EditText".equals(n.cls))continue;
+            if(n.password||focused!=null)return null;
+            focused=n;
+        }
+        return focused!=null?focused:composer();
+    }
+    boolean inputMatches(String value){
+        Node n=inputEditor();
+        String key=Rules.normalized(value);
+        if(n==null||key.isEmpty())return false;
+        if(Rules.normalized(n.text).equals(key))return true;
+        if(!n.text.isEmpty()&&!n.hint)return false;
+        if(Rules.normalized(n.desc).equals(key))return true;
+        for(Node c:n.children)if(c.shown()&&Rules.normalized(c.text).equals(key))return true;
+        return false;
+    }
+    boolean hasEditorText(String value){
+        String key=Rules.normalized(value);
+        if(key.isEmpty())return false;
+        for(Node n:nodes){
+            if(!n.shown()||!"android.widget.EditText".equals(n.cls)||n.password)continue;
+            if(Rules.normalized(n.text).contains(key))return true;
+            if(Rules.normalized(texts(n)).contains(key))return true;
+        }
+        return false;
+    }
+    boolean effectSelected(String effect){
+        return either("变为"+effect)!=null||hasEditorText(effect);
+    }
+    // Scoped to the IP character editor. Never select an arbitrary style or gallery item.
+    static final class PhotoPlan {
+        static final String[] EFFECTS={"胶片柔光","柔光特效","清透阳光"};
+        static final String[] TABS={"精选","精选推荐","推荐","热门","特效","全部"};
+        static final String[] PROMPTS={
+            "请给这张图片增加柔和的自然光，保持主体和构图不变。",
+            "请轻微提升这张图片的亮度和清晰度，保持主体和构图不变。",
+            "请将这张图片的色调调得稍暖，保持主体和构图不变。"};
+        final int start,w,h;
+        final Set<String> visited=new HashSet<>();
+        boolean scrolled;
+        String effect;
+        int swipeY;
+        PhotoPlan(int done,int width,int height){
+            start=done%EFFECTS.length;w=width;h=height;
+        }
+        String prompt(){return PROMPTS[start];}
+        boolean hasCharacter(Ui page){
+            for(Node n:page.nodes){
+                if(!n.onScreen(w,h)||n.password)continue;
+                if(Rules.normalized(n.text).equals("小番茄")||Rules.normalized(n.desc).equals("小番茄"))return true;
+            }
+            return false;
+        }
+        Node field(Ui page){
+            if(page==null)return null;
+            Node ed=page.inputEditor();
+            if(ed!=null)return ed;
+            Node best=null;
+            for(Node n:page.nodes){
+                if(!n.shown()||!"android.widget.EditText".equals(n.cls)||n.password)continue;
+                if(n.rect.bottom<h/3)continue;
+                if(best==null||n.rect.bottom>best.rect.bottom)best=n;
+            }
+            return best;
+        }
+        boolean hasChatChrome(Ui page){
+            return page.has("发消息或按住说话...")||page.has("切换成语音输入")||page.has("切换语音")
+                    ||page.has("新建对话")||page.has("拍题答疑");
+        }
+        boolean hasTabOrEffect(Ui page){
+            for(String key:EFFECTS)if(page.has(key))return true;
+            for(String key:TABS)if(page.has(key))return true;
+            return false;
+        }
+        String sheetBlockReason(Ui page){
+            if(page==null)return "page_null";
+            for(String b:new String[]{"本地相册","确认支付","开通会员","立即购买","确认购买"}){
+                if(page.has(b))return "has:"+b;
+            }
+            if(page.generating())return "generating";
+            boolean overlayPhotoSheet=hasTitle(page)&&hasCharacter(page)&&!hasChatChrome(page)
+                    &&(hasTabOrEffect(page)||(field(page)!=null&&!page.has("IP角色")));
+            if(page.has("抽屉页入口")&&!overlayPhotoSheet)return "has:抽屉页入口";
+            if(hasTitle(page))return "ok:title";
+            if(page.has("IP角色"))return "has:IP角色";
+            if(field(page)==null)return "editor_null";
+            if(!hasCharacter(page))return "no_char";
+            if(hasTabOrEffect(page))return "ok:tab_or_effect";
+            return "no_tab_or_effect";
+        }
+        boolean hasTitle(Ui page){
+            for(Node n:page.nodes){
+                if(!n.visible||n.rect.width()<=0||n.rect.height()<=0)continue;
+                String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+                for(String raw:new String[]{"智能P图","AI修图","智能修图"}){
+                    String k=Rules.normalized(raw);
+                    if(t.equalsIgnoreCase(k)||d.equalsIgnoreCase(k))return true;
+                }
+            }
+            return false;
+        }
+        boolean sheet(Ui page){
+            return sheetBlockReason(page).startsWith("ok:");
+        }
+        static String label(Node n){
+            return Rules.normalized(n.text.isEmpty()?n.desc:n.text);
+        }
+        static boolean paid(Node n){
+            for(int level=0;n!=null&&level<3;level++,n=n.parent){
+                if(level>0&&n.children.size()>5)break;
+                if(texts(n).matches("(?is).*(VIP|会员|收费|付费|购买|积分|解锁|订阅|¥|￥).*"))return true;
+            }
+            return false;
+        }
+        // Re-evaluate the live sheet after every tap. A tab is not evidence of a selected style.
+        Node next(Ui page){
+            swipeY=0;effect=null;
+            if(!sheet(page))return null;
+            Node editor=field(page);
+            int bottom=editor==null?h:editor.rect.top;
+            for(int i=0;i<EFFECTS.length;i++){
+                String key=EFFECTS[(start+i)%EFFECTS.length];
+                for(Node n:page.nodes){
+                    if(!n.visible||!n.enabled||n.rect.top<0||n.rect.bottom>bottom||n.rect.width()<=0||n.rect.height()<=0)continue;
+                    if(!Rules.normalized(n.text).equals(key)&&!Rules.normalized(n.desc).equals(key))continue;
+                    if(paid(n))continue;
+                    if(n.onScreen(w,h)){effect=key;return n;}
+                    if(n.rect.left>w*.55f&&n.rect.left<w&&n.rect.centerY()<h)swipeY=n.rect.centerY();
+                }
+            }
+            if(swipeY>0&&!scrolled)return null;
+            for(String key:TABS){
+                if(visited.contains(key))continue;
+                for(Node n:page.nodes){
+                    if(!n.onScreen(w,h)||n.rect.bottom>bottom||n.rect.width()>w*.65f)continue;
+                    String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+                    if(t.startsWith(key)&&t.endsWith("已选中")||d.startsWith(key)&&d.endsWith("已选中")){
+                        visited.add(key);break;
+                    }
+                    if(!t.equals(key)&&!d.equals(key))continue;
+                    if(paid(n))continue;
+                    visited.add(key);
+                    return n;
+                }
+            }
+            return null;
+        }
+        String photoText(String value){
+            return Rules.normalized(value).replace("\ufffc","");
+        }
+        boolean promptMatches(Ui page){
+            Node editor=field(page);
+            if(editor==null)return false;
+            String text=photoText(editor.text);
+            if(text.equals(prompt()))return true;
+            if(!text.isEmpty()&&!text.equals("小番茄")&&!editor.hint)return false;
+            if(photoText(editor.desc).equals(prompt()))return true;
+            for(Node child:editor.children){
+                if(child.shown()&&!child.hint&&photoText(child.text).equals(prompt()))return true;
+            }
+            return false;
+        }
+        boolean canWrite(Ui page){
+            if(!sheet(page)||!hasCharacter(page))return false;
+            Node editor=field(page);
+            if(editor==null||!editor.onScreen(w,h))return false;
+            String text=photoText(editor.text);
+            if(!text.isEmpty()&&!editor.hint&&!text.equals("小番茄")&&!text.equals(prompt()))return false;
+            if(editor.hint&&!text.isEmpty()&&!text.startsWith("请输入")&&!text.startsWith("描述")&&!text.equals("小番茄")&&!text.equals(prompt()))return false;
+            for(Node child:editor.children){
+                String part=photoText(child.text);
+                if(child.shown()&&!child.hint&&!part.isEmpty()&&!part.equals("小番茄")&&!part.equals(prompt()))return false;
+            }
+            return !page.contains("变为");
+        }
+        boolean ready(Ui page){
+            if(!sheet(page)||field(page)==null)return false;
+            return effect!=null?page.effectSelected(effect):
+                canWrite(page)&&promptMatches(page);
+        }
+        Node sendButton(Ui page,float density){
+            Node editor=field(page);
+            if(editor==null)return null;
+            Rect r=editor.rect;
+            int tol=Math.round(16*density);
+            Node best=null;
+            for(Node n:page.nodes){
+                if(!n.onScreen(w,h)||n==editor||n.rect.width()>=w*.35f||n.rect.left<r.right-tol
+                        ||n.rect.top>=r.bottom+tol||n.rect.bottom<=r.top-tol)continue;
+                String name=Rules.normalized(texts(n));
+                if(name.equals("发送")||name.equals("发送消息")||name.equals("生成")||name.equals("发送指令"))return n;
+                if(!name.isEmpty()||(!n.clickable&&!"android.widget.Button".equals(n.cls)))continue;
+                if(best==null||n.rect.right>best.rect.right)best=n;
+            }
+            return best;
+        }
+        String diagnostic(Ui page){
+            if(page==null)return "无窗口";
+            int edCount=0;
+            for(Node n:page.nodes)if(n.visible&&"android.widget.EditText".equals(n.cls))edCount++;
+            StringBuilder s=new StringBuilder("修图页="+sheet(page)+"("+sheetBlockReason(page)+"), 角色="+hasCharacter(page)+", ed="+edCount+", 已查="+visited);
+            int count=0;
+            for(int i=page.nodes.size()-1;i>=0&&count<16;i--){
+                Node n=page.nodes.get(i);
+                if(!n.visible||n.rect.bottom<h/3||n.password)continue;
+                String t=label(n);
+                boolean known=Arrays.asList(TABS).contains(t)||Arrays.asList(EFFECTS).contains(t);
+                if(!known&&!n.clickable&&!"android.widget.EditText".equals(n.cls))continue;
+                s.append(" / ").append(n.cls.substring(n.cls.lastIndexOf('.')+1))
+                    .append(n.text.isEmpty()?":desc=":":text=").append(known?t:(t.isEmpty()?"空":"其他"))
+                    .append(n.rect.toShortString());
+                count++;
+            }
+            return s.toString();
+        }
+    }
+
+    Node findChatSendButton(int screenWidth,int screenHeight){
+        for(String label:new String[]{"发送消息","发送"}){
+            Node n=find(label,true);
+            if(n!=null)return n;
+            n=find(label,false);
+            if(n!=null)return n;
+        }
+        int minTop=(int)(screenHeight*0.42f);
+        for(Node n:nodes){
+            if(!n.shown()||!n.clickable||n.rect.top<minTop)continue;
+            String combined=Rules.normalized(n.text+" "+n.desc);
+            if(combined.contains("发送")&&!combined.contains("已发送")&&!combined.contains("重新发送")){
+                return n;
+            }
+        }
+        Node editor=composer();
+        if(editor==null||screenWidth<=0)return null;
+        int tol=Math.max(24,Math.round(screenWidth*0.03f));
+        int maxW=Math.round(screenWidth*0.35f);
+        int maxH=Math.max(200,Math.round(screenHeight*0.18f));
+        Node best=null;
+        for(Node n:nodes){
+            if(!n.shown()||!n.clickable||n==editor)continue;
+            if(n.rect.width()>=maxW||n.rect.height()>=maxH)continue;
+            if(n.rect.left<editor.rect.right-tol||n.rect.top>=editor.rect.bottom+tol||n.rect.bottom<=editor.rect.top-tol)continue;
+            String combined=Rules.normalized(n.text+" "+n.desc);
+            if(!combined.isEmpty())continue;
+            if(best==null||n.rect.right>best.rect.right)best=n;
+        }
+        return best;
     }
 
     // Per-account, in-memory only. Never put draft text in diagnostic messages.

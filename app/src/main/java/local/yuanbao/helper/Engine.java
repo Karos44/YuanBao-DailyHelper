@@ -158,7 +158,10 @@ final class Engine {
                 sleep(1800);
                 continue;
             }
-            if(u.chatReady()||u.welfare())return;
+            if(u.chatReady()||u.welfare()){
+                if(u.chatReady())dismissChatKeyboard(u);
+                return;
+            }
             pressBack();
         }
     }
@@ -233,10 +236,54 @@ final class Engine {
         return null;
     }
 
+    Ui.Node findEither(String value,long timeout,int scroll)throws Exception{
+        long end=System.currentTimeMillis()+timeout;
+        do{
+            Ui u=waitPage(5000);
+            if(u!=null){
+                Ui.Node n=u.either(value);
+                if(n!=null)return n;
+                if(scroll-->0){swipeUp();continue;}
+            }
+            sleep(450);
+        }while(System.currentTimeMillis()<end);
+        return null;
+    }
+
     Ui.Node findOrThrow(String value,boolean desc,long timeout,int scroll)throws Exception{
         Ui.Node n=find(value,desc,timeout,scroll);
-        if(n==null)throw new IllegalStateException("未找到按钮："+value);
+        if(n==null){
+            Ui cur=read();
+            State.log(service,"未找到「"+value+"」，当前界面："+(cur!=null?cur.describe():"无"));
+            throw new IllegalStateException("未找到按钮："+value);
+        }
         return n;
+    }
+
+    Ui.Node findOrThrowEither(String value,long timeout,int scroll)throws Exception{
+        Ui.Node n=findEither(value,timeout,scroll);
+        if(n==null){
+            Ui cur=read();
+            State.log(service,"未找到「"+value+"」，当前界面："+(cur!=null?cur.describe():"无"));
+            throw new IllegalStateException("未找到按钮："+value);
+        }
+        return n;
+    }
+
+    Ui.Node findChatSendButton(long timeout)throws Exception{
+        DisplayMetrics dm=metrics();
+        long end=System.currentTimeMillis()+timeout;
+        do{
+            Ui u=waitPage(5000);
+            if(u!=null){
+                Ui.Node btn=u.findChatSendButton(dm.widthPixels,dm.heightPixels);
+                if(btn!=null)return btn;
+            }
+            sleep(450);
+        }while(System.currentTimeMillis()<end);
+        Ui cur=read();
+        State.log(service,"未找到发送按钮，当前界面："+(cur!=null?cur.describe():"无"));
+        throw new IllegalStateException("未找到按钮：发送消息");
     }
 
     void swipeUp()throws Exception{
@@ -290,7 +337,24 @@ final class Engine {
         }
     }
 
+    boolean dismissChatKeyboard(Ui page)throws Exception{
+        Ui.Node editor=page.inputEditor();
+        if(editor==null||!editor.focused)return false;
+        boolean visible=service.onMain(()->{
+            for(android.view.accessibility.AccessibilityWindowInfo window:service.getWindows()){
+                if(window.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD)return true;
+            }
+            return false;
+        });
+        if(visible){
+            State.log(service,"返回福利中心：收起输入法");
+            pressBack();
+        }
+        return visible;
+    }
+
     Ui center(boolean forceReenter)throws Exception{
+        boolean keyboardDismissed=false;
         int nullCount=0,pillTries=0,reenterDone=0,stuckCount=0,drawerClickTries=0;
         String lastPage="";
         for(int i=0;i<26;i++){
@@ -317,7 +381,10 @@ final class Engine {
                 }
                 return u;
             }
-            if(u.chatReady())learningDrafts.remember(u);
+            if(u.chatReady()){
+                if(!keyboardDismissed&&dismissChatKeyboard(u)){keyboardDismissed=true;continue;}
+                learningDrafts.remember(u);
+            }
             String page=u.describe();
             if(!page.equals(lastPage)){
                 State.log(service,"前往福利中心："+page);
@@ -527,32 +594,46 @@ final class Engine {
     }
 
     void input(String value)throws Exception{
+        Ui page=read();
         for(int attempt=0;attempt<2;attempt++){
-            boolean result=service.onMain(()->{
-                AccessibilityNodeInfo root=Ui.targetRoot(service);
-                if(root==null||!TARGET.equals(Ui.value(root.getPackageName())))return false;
-                try{return setText(root,value);}finally{root.recycle();}
-            });
-            sleep(500);
-            Ui u=waitPage(4000);
-            if(result&&u!=null&&u.contains(value))return;
-            // Focus EditText and retry once if direct setText didn't stick.
-            if(u!=null){
-                for(Ui.Node n:u.nodes)if(n.shown()&&n.cls.equals("android.widget.EditText")){tapNode(n,.5f,false);break;}
+            check();
+            Ui.Node editor=page==null?null:page.inputEditor();
+            if(editor!=null){
+                if(page.inputMatches(value))return;
+                boolean accepted=service.onMain(()->{
+                    AccessibilityNodeInfo root=Ui.targetRoot(service);
+                    if(root==null)return false;
+                    try{
+                        return TARGET.equals(Ui.value(root.getPackageName()))&&setText(root,editor,value);
+                    }finally{root.recycle();}
+                });
+                sleep(500);
+                page=waitPage(4000);
+                if(page!=null&&page.inputMatches(value))return;
+                State.log(service,"输入框未回显：焦点="+editor.focused+"，系统接受写入="+accepted);
+            }
+            if(attempt==0){
+                Ui.Node retry=page==null?null:page.inputEditor();
+                if(retry!=null)tapGesture(retry);
+                page=waitPage(4000);
             }
         }
         throw new IllegalStateException("输入框写入失败");
     }
 
-    boolean setText(AccessibilityNodeInfo n,String text){
-        if(n.isEditable()&&n.isVisibleToUser()){
-            Bundle args=new Bundle();
-            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text);
-            return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);
+    boolean setText(AccessibilityNodeInfo n,Ui.Node target,String text){
+        if(n.isVisibleToUser()&&n.isEnabled()&&!n.isPassword()&&"android.widget.EditText".equals(Ui.value(n.getClassName()))){
+            Rect bounds=new Rect();
+            n.getBoundsInScreen(bounds);
+            if(bounds.equals(target.rect)&&(!target.focused||n.isFocused())){
+                Bundle args=new Bundle();
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text);
+                return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);
+            }
         }
         for(int i=0;i<n.getChildCount();i++){
             AccessibilityNodeInfo c=n.getChild(i);
-            if(c!=null){boolean ok;try{ok=setText(c,text);}finally{c.recycle();}if(ok)return true;}
+            if(c!=null){try{if(setText(c,target,text))return true;}finally{c.recycle();}}
         }
         return false;
     }
@@ -785,11 +866,7 @@ final class Engine {
             Ui focused=read();
             if(focused==null || focused.dailyChatComposer()==null || focused.generating())continue;
             input("请分享一个今天可以实践的生活小建议。");
-            Ui.Node sendBtn=find("发送消息",true,8000,0);
-            if(sendBtn==null)sendBtn=find("发送消息",false,2000,0);
-            if(sendBtn==null)sendBtn=find("发送",false,2000,0);
-            if(sendBtn==null)throw new IllegalStateException("未找到按钮：发送消息");
-            tap(sendBtn);
+            tap(findChatSendButton(12000));
             waitChat();
 
             // Check completion; if WebView hasn't refreshed yet, wait and force re-enter once.
@@ -1073,14 +1150,40 @@ final class Engine {
         return true;
     }
 
+    void tapWelfareAction(String label,int scroll)throws Exception{
+        DisplayMetrics dm=metrics();
+        Ui.Node btn=findOrThrowEither(label,30000,scroll);
+        if(btn.rect.bottom>dm.heightPixels*.90f){
+            swipeUp();
+            Ui afterScroll=waitPage(3000);
+            if(afterScroll!=null){
+                Ui.Node moved=afterScroll.either(label);
+                if(moved!=null)btn=moved;
+            }
+        }
+        tap(btn);
+        long leaveEnd=System.currentTimeMillis()+4500;
+        while(System.currentTimeMillis()<leaveEnd){
+            Ui cur=waitPage(2000);
+            if(cur!=null&&!cur.welfare())return;
+            sleep(300);
+        }
+        Ui retryUi=read();
+        Ui.Node retryBtn=retryUi!=null?retryUi.either(label):null;
+        if(retryBtn!=null){
+            if(!tapNative(retryBtn))tapGesture(retryBtn);
+            sleep(800);
+        }
+    }
+
     void writing(int done)throws Exception{
-        tap(findOrThrow("去写作",false,30000,6));
-        find("选择写作类型",false,15000,0);
-        Ui.Node topic=find("请输入你要写的主题",true,12000,0);
+        tapWelfareAction("去写作",6);
+        findEither("选择写作类型",15000,0);
+        Ui.Node topic=findEither("请输入你要写的主题",12000,0);
         if(topic!=null)tap(topic);
         String[] themes={"写一首关于清晨阳光的简短小诗。","写一段描写安静小花园的短文。","写一个关于友善小猫的简短故事。"};
         input(themes[done%themes.length]);
-        tap(findOrThrow("发送消息",true,12000,0));
+        tap(findChatSendButton(12000));
     }
 
     void photo()throws Exception{
@@ -1126,12 +1229,11 @@ final class Engine {
     }
 
     void edit(int done)throws Exception{
-        tap(findOrThrow("去P图",false,30000,6));
-        Ui.Node ip=find("IP角色",false,15000,0);
-        if(ip==null)ip=find("IP角色",true,2000,0);
+        tap(findOrThrowEither("去P图",30000,6));
+        Ui.Node ip=findEither("IP角色",15000,0);
         if(ip==null)throw new IllegalStateException("未找到 IP角色（请先允许元宝访问相册）");
         tap(ip);
-        Ui.Node tomato=find("小番茄",true,5000,0);
+        Ui.Node tomato=findEither("小番茄",5000,0);
         if(tomato==null){
             // First-time gallery permission popup may have swallowed the IP tab tap; retry tapping IP角色 once.
             Ui retryIp=waitPage(3000);
@@ -1139,50 +1241,83 @@ final class Engine {
                 Ui.Node ip2=retryIp.either("IP角色");
                 if(ip2!=null)tap(ip2);
             }
-            tomato=findOrThrow("小番茄",true,12000,0);
+            tomato=findOrThrowEither("小番茄",12000,0);
         }
         tap(tomato);
-        find("智能P图",false,15000,0);
-        tap(findOrThrow("精选",false,15000,0));
-        String[] effects={"胶片柔光","柔光特效","清透阳光"};
-        String effect=effects[done%effects.length];
-        tap(findOrThrow(effect,true,15000,0));
-        find("变为"+effect,false,10000,0);
-        Ui ui=waitPage(5000);
-        if(ui==null)throw new IllegalStateException("P图页面读取失败");
-        Ui.Node editor=null;
-        for(Ui.Node n:ui.nodes){
-            if(n.shown()&&n.cls.equals("android.widget.EditText")){
-                if(editor==null||n.rect.bottom>editor.rect.bottom)editor=n;
-            }
-        }
-        if(editor==null)throw new IllegalStateException("未找到P图输入框");
-        Rect r=editor.rect;
         DisplayMetrics dm=metrics();
-        int tol=Math.round(16*dm.density);
-        int maxBtnW=Math.round(dm.widthPixels*0.35f);
-        Ui.Node sendBtn=null;
-        for(Ui.Node n:ui.nodes){
-            if(n.shown()&&n.cls.equals("android.widget.Button")&&n.rect.width()<maxBtnW&&n.rect.left>=r.right-tol&&n.rect.top<r.bottom+tol&&n.rect.bottom>r.top-tol){
-                if(sendBtn==null||n.rect.right>sendBtn.rect.right)sendBtn=n;
-            }
+        Ui.PhotoPlan plan=new Ui.PhotoPlan(done,dm.widthPixels,dm.heightPixels);
+        try{
+            sendPhotoEdit(plan,dm.density);
+        }catch(IllegalStateException failure){
+            State.log(service,"P图排查："+plan.diagnostic(read()));
+            throw failure;
         }
-        if(sendBtn==null){
-            for(Ui.Node n:ui.nodes){
-                if(n.shown()&&n.clickable&&n.rect.width()<maxBtnW&&n.rect.left>=r.right-tol&&n.rect.top<r.bottom+tol&&n.rect.bottom>r.top-tol){
-                    if(sendBtn==null||n.rect.right>sendBtn.rect.right)sendBtn=n;
+    }
+
+    void sendPhotoEdit(Ui.PhotoPlan plan,float density)throws Exception{
+        long end=System.currentTimeMillis()+15000;
+        long stableSince=0;
+        boolean prepared=false;
+        while(System.currentTimeMillis()<end){
+            Ui sheet=waitPage(2000);
+            Ui.Node item=plan.next(sheet);
+            if(item!=null){
+                tapNode(item,.5f,false);
+                if(plan.effect!=null){prepared=true;break;}
+                stableSince=0;
+                continue;
+            }
+            if(!plan.scrolled&&plan.swipeY>0){
+                plan.scrolled=true;
+                service.gesture(plan.w*.80f,plan.swipeY,plan.w*.25f,plan.swipeY,380);
+                sleep(450);
+                continue;
+            }
+            if(plan.canWrite(sheet)){
+                if(stableSince==0)stableSince=System.currentTimeMillis();
+                if(System.currentTimeMillis()-stableSince>=800){
+                    State.log(service,"P图：当前未找到可用预设，改用小番茄和文字修图指令");
+                    if(!plan.promptMatches(sheet)){
+                        Ui.Node editor=plan.field(sheet);
+                        if(editor==null)throw new IllegalStateException("P图输入框消失");
+                        if(!editor.focused)tapNode(editor,.5f,false);
+                        Ui focused=read();
+                        if(!plan.canWrite(focused))throw new IllegalStateException("P图输入框或角色已变化");
+                        Ui.Node target=plan.field(focused);
+                        boolean written=service.onMain(()->{
+                            AccessibilityNodeInfo root=Ui.targetRoot(service);
+                            if(root==null)return false;
+                            try{return TARGET.equals(Ui.value(root.getPackageName()))&&setText(root,target,plan.prompt());}
+                            finally{root.recycle();}
+                        });
+                        if(!written)throw new IllegalStateException("P图输入框未接受修图指令");
+                    }
+                    prepared=true;
+                    break;
+                }
+            }else stableSince=0;
+            sleep(400);
+        }
+        if(!prepared)throw new IllegalStateException("未找到可用P图特效或安全的角色输入框");
+        long chipEnd=System.currentTimeMillis()+10000;
+        while(System.currentTimeMillis()<chipEnd){
+            Ui page=waitPage(2000);
+            if(plan.ready(page)){
+                Ui.Node send=plan.sendButton(page,density);
+                if(send!=null){
+                    tapNode(send,.5f,false);
+                    long leaveEnd=System.currentTimeMillis()+8000;
+                    while(System.currentTimeMillis()<leaveEnd){
+                        Ui after=waitPage(2000);
+                        if(after!=null&&(after.generating()||after.chatReady()||after.welfare()))return;
+                        sleep(450);
+                    }
+                    throw new IllegalStateException("P图发送后未确认进入生成页面");
                 }
             }
+            sleep(400);
         }
-        if(sendBtn==null)throw new IllegalStateException("未找到P图发送按钮");
-        tap(sendBtn);
-        // Wait for the Smart-Edit sheet to dismiss / generation to actually start before waitChat().
-        long leaveEnd=System.currentTimeMillis()+8000;
-        while(System.currentTimeMillis()<leaveEnd){
-            Ui after=waitPage(3000);
-            if(after!=null&&(after.generating()||!after.has("智能P图")))break;
-            sleep(450);
-        }
+        throw new IllegalStateException("未确认P图指令或发送按钮");
     }
 
     Ui openMall()throws Exception{
