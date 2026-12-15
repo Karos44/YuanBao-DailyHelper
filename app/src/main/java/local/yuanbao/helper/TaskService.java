@@ -14,7 +14,9 @@ public class TaskService extends AccessibilityService {
     volatile String lastActivity="";
     private final Handler main=new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wake;
-    private long lastRewardShot;private boolean lastRewardVisible;
+    static final long REWARD_INTERVAL_MS=1250;
+    private long lastRewardShot;
+    private boolean lastRewardVisible,rewardInvalidated;
     private final BroadcastReceiver screenReceiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){if(Intent.ACTION_USER_PRESENT.equals(i.getAction())){
             Schedule.resume(c);if(!running)State.presentReport(c);
@@ -40,6 +42,7 @@ public class TaskService extends AccessibilityService {
     }
     void bringYuanbaoForward()throws Exception{
         onMain(()->{
+            if(cancelled)return null;
             Intent launch=getPackageManager().getLaunchIntentForPackage(Engine.TARGET);
             if(launch==null)throw new IllegalStateException("没有安装元宝 App");
             try{
@@ -51,6 +54,20 @@ public class TaskService extends AccessibilityService {
             return null;
         });
     }
+    static boolean shouldMarkAutoDone(boolean automatic,boolean checkOnly,Engine.Summary summary){
+        return automatic&&!checkOnly&&summary!=null&&summary.scanComplete&&summary.completed>0&&
+                summary.failed==0&&summary.switchFailure.isEmpty();
+    }
+
+    static String reportReason(boolean checkOnly,Engine.Summary summary){
+        if(!summary.scanComplete)return "福利中心扫描不完整，未确认全部任务。下方保留已有进度，请稍后重试。";
+        if(checkOnly)return "已完成福利中心扫描与进度核对。";
+        int failures=summary.failed-(summary.switchFailure.isEmpty()?0:1);
+        if(failures>0)return summary.switchFailure+"有 "+failures+" 项任务未完成，可点“运行”补跑。";
+        if(!summary.switchFailure.isEmpty())return summary.switchFailure;
+        return summary.completed>0?"今日上架任务已全部核验完成。":"未找到已勾选的上架任务。";
+    }
+
     synchronized void startTasks(boolean checkOnly,boolean automatic){
         if(running){State.log(this,"已有任务运行中");return;}
         boolean any=false;for(String id:Rules.IDS)if(State.prefs(this).getBoolean("selected_"+id,true))any=true;
@@ -62,7 +79,6 @@ public class TaskService extends AccessibilityService {
         running=true;cancelled=false;checking=checkOnly;
         android.content.SharedPreferences.Editor reset=State.prefs(this).edit().remove("pending").putBoolean("report_pending",false);
         reset.apply();
-        State.clearTodayTasksFor(this,Accounts.activeId(this));
         State.startRunSession(this,checkOnly?"进度核对":"每日任务");
         State.log(this,checkOnly?"开始检查今日进度":"开始扫描福利中心并执行任务");
         State.notify(this,checkOnly?"正在检查进度，可从通知停止。":"正在完成每日任务，可从通知停止。",true);
@@ -73,18 +89,14 @@ public class TaskService extends AccessibilityService {
             try{
                 PowerManager pm=getSystemService(PowerManager.class);
                 wake=pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK,"YuanbaoHelper:run");
-                wake.acquire(15*60*1000L);
+                wake.acquire((Accounts.isDualSwitchEnabled(this)&&!checkOnly?31:15)*60*1000L);
                 bringYuanbaoForward();
                 Engine.Summary summary=new Engine(this).run(checkOnly);
-                if(automatic&&!checkOnly&&summary.failed==0)State.prefs(this).edit().putString("auto_done",State.day()).apply();
-                if(checkOnly){
-                    reportReason="已完成福利中心扫描与进度核对。";
-                }else if(summary.failed==0){
-                    reportReason="今日上架任务已全部核验完成。";
-                }else{
-                    reportTitle="任务运行完成（部分未完成）";
-                    reportReason="其余任务已尽力完成，有 "+summary.failed+" 项未完成，可点“运行”补跑。";
-                }
+                if(shouldMarkAutoDone(automatic,checkOnly,summary))State.prefs(this).edit().putString("auto_done",State.day()).apply();
+                reportReason=reportReason(checkOnly,summary);
+                if(!summary.scanComplete)reportTitle="任务扫描中断";
+                else if(!summary.switchFailure.isEmpty())reportTitle="第二账号未执行";
+                else if(summary.failed>0)reportTitle="任务运行完成（部分未完成）";
                 State.log(this,reportReason);
             }catch(Engine.Locked e){
                 if(automatic)State.prefs(this).edit().putString("pending",State.day()).putBoolean("pending_check",checkOnly).apply();
@@ -98,11 +110,17 @@ public class TaskService extends AccessibilityService {
             }finally{
                 OverlayNotice.dismiss(this);
                 try{if(wake!=null&&wake.isHeld())wake.release();}catch(RuntimeException ignored){}
-                wake=null;running=false;
-                State.publishReport(this,reportTitle,reportReason);
+                finishRun(reportTitle,reportReason);
             }
         },"yuanbao-tasks").start();
     }
+    private synchronized void finishRun(String title,String reason){
+        wake=null;
+        try{State.saveReport(this,title,reason);}
+        finally{checking=false;running=false;}
+        State.presentReport(this);
+    }
+
     void stopTasks(){cancelled=true;State.prefs(this).edit().remove("pending").apply();OverlayNotice.dismiss(this);}
 
     synchronized void startRecordCurrentAccount(){
@@ -122,8 +140,7 @@ public class TaskService extends AccessibilityService {
                 wake.acquire(3*60*1000L);
                 bringYuanbaoForward();
                 Engine engine=new Engine(this);
-                engine.syncCurrentAccount("");
-                String active=Accounts.activeId(this);
+                String active=engine.syncCurrentAccount("");
                 Accounts.Profile p=Accounts.get(this,active);
                 if(p!=null){
                     try{
@@ -134,20 +151,24 @@ public class TaskService extends AccessibilityService {
                             int pts=top.readPoints(engine.metrics().heightPixels);
                             if(pts>=0)State.setLastPoints(this,pts);
                         }
-                    }catch(Exception ignored){}
+                    }catch(Engine.Locked locked){throw locked;}
+                    catch(Exception failure){
+                        if(cancelled)throw failure;
+                        State.log(this,"账号已录入，暂未能读取积分");
+                    }
+                    engine.check();
                     reason="已录入 "+p.providerLabel()+" 账号「"+p.nickname+"」。";
                 }else{
                     title="暂未录入账号";
                     reason="未能确认当前账号的微信/QQ登录方式，请确认元宝已登录后重试。";
                 }
             }catch(Exception e){
-                reason=cancelled?"你已停止本次录入。":(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
+                reason=cancelled?"你已停止本次录入。":e instanceof Engine.Locked?"录入时手机已锁屏，请解锁后重试。":(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
                 title=cancelled?"录入已停止":"录入出错";
             }finally{
                 OverlayNotice.dismiss(this);
                 try{if(wake!=null&&wake.isHeld())wake.release();}catch(RuntimeException ignored){}
-                wake=null;running=false;checking=false;
-                State.publishReport(this,title,reason);
+                finishRun(title,reason);
             }
         },"yuanbao-record").start();
     }
@@ -172,7 +193,8 @@ public class TaskService extends AccessibilityService {
                 Engine engine=new Engine(this);
                 boolean ok=engine.switchToAccount(targetProvider);
                 if(ok){
-                    engine.syncCurrentAccount(targetProvider);
+                    if(!targetProvider.equals(engine.syncCurrentAccount(targetProvider)))
+                        throw new IllegalStateException("未确认切换后的账号，未写入积分");
                     engine.center(false);
                     engine.scrollWelfareToTop();
                     Ui top=engine.waitPage(4000);
@@ -192,8 +214,7 @@ public class TaskService extends AccessibilityService {
             }finally{
                 OverlayNotice.dismiss(this);
                 try{if(wake!=null&&wake.isHeld())wake.release();}catch(RuntimeException ignored){}
-                wake=null;running=false;checking=false;
-                State.publishReport(this,title,reason);
+                finishRun(title,reason);
             }
         },"yuanbao-switch").start();
     }
@@ -241,11 +262,16 @@ public class TaskService extends AccessibilityService {
     boolean rewardVisible()throws Exception{
         if(Build.VERSION.SDK_INT<30)return false;
         // Android 11 enforces a 1000ms minimum interval for AccessibilityService.takeScreenshot.
-        if(SystemClock.uptimeMillis()-lastRewardShot<1250)return lastRewardVisible;
+        long remaining=REWARD_INTERVAL_MS-(SystemClock.uptimeMillis()-lastRewardShot);
+        if(remaining>0){
+            if(!rewardInvalidated)return lastRewardVisible;
+            Thread.sleep(remaining);
+        }
+        if(cancelled)throw new IllegalStateException("已停止运行");
         lastRewardShot=SystemClock.uptimeMillis();
         CountDownLatch done=new CountDownLatch(1);
         boolean[] match={false};
-        boolean[] failed={false};
+        boolean[] sampled={false};
         onMain(()->{takeScreenshot(0,getMainExecutor(),new TakeScreenshotCallback(){
             @Override public void onSuccess(ScreenshotResult result){
                 Bitmap hardware=null,software=null;
@@ -254,7 +280,10 @@ public class TaskService extends AccessibilityService {
                     if(hardware!=null){
                         software=hardware.copy(Bitmap.Config.ARGB_8888,false);
                         final Bitmap pixels=software;
-                        match[0]=pixels!=null&&RewardPattern.matches(pixels.getWidth(),pixels.getHeight(),pixels::getPixel);
+                        if(pixels!=null){
+                            match[0]=RewardPattern.matches(pixels.getWidth(),pixels.getHeight(),pixels::getPixel);
+                            sampled[0]=true;
+                        }
                     }
                 }catch(Exception ignored){}
                 finally{
@@ -264,13 +293,18 @@ public class TaskService extends AccessibilityService {
                     done.countDown();
                 }
             }
-            @Override public void onFailure(int errorCode){failed[0]=true;done.countDown();}
+            @Override public void onFailure(int errorCode){done.countDown();}
         });return null;});
-        done.await(3,TimeUnit.SECONDS);
-        if(!failed[0])lastRewardVisible=match[0];
+        if(done.await(3,TimeUnit.SECONDS)&&sampled[0]){
+            lastRewardVisible=match[0];
+            rewardInvalidated=false;
+        }else if(lastRewardVisible){
+            rewardInvalidated=true;
+            throw new IllegalStateException("奖励弹窗截图核验失败，暂停操作");
+        }
         return lastRewardVisible;
     }
-    void clearRewardCache(){lastRewardVisible=false;}
+    void clearRewardCache(){rewardInvalidated=true;}
     <T>T onMain(Callable<T> action)throws Exception{
         if(Looper.myLooper()==Looper.getMainLooper())return action.call();
         FutureTask<T> f=new FutureTask<>(action);main.post(f);
@@ -278,8 +312,10 @@ public class TaskService extends AccessibilityService {
         catch(TimeoutException|InterruptedException e){f.cancel(false);main.removeCallbacks(f);throw e;}
     }
     boolean tryGesture(float x1,float y1,float x2,float y2,long duration)throws Exception{
+        if(cancelled)return false;
         CountDownLatch latch=new CountDownLatch(1);boolean[] ok={false};
         onMain(()->{
+            if(cancelled||!Engine.TARGET.equals(Ui.activePackage(this))){latch.countDown();return null;}
             Path path=new Path();path.moveTo(x1,y1);if(x1!=x2||y1!=y2)path.lineTo(x2,y2);
             GestureDescription gd=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path,0,duration)).build();
             if(!dispatchGesture(gd,new GestureResultCallback(){
@@ -289,10 +325,10 @@ public class TaskService extends AccessibilityService {
         });
         return latch.await(5,TimeUnit.SECONDS)&&ok[0];
     }
-    void gesture(float x1,float y1,float x2,float y2,long duration)throws Exception{
-        if(tryGesture(x1,y1,x2,y2,duration))return;
-        Thread.sleep(300);
-        if(tryGesture(x1,y1,x2,y2,duration))return;
-        State.log(this,"手势未能完成，继续尝试后续恢复");
+    boolean gesture(float x1,float y1,float x2,float y2,long duration)throws Exception{
+        if(tryGesture(x1,y1,x2,y2,duration))return true;
+        // Retrying old coordinates after a cancellation may hit a different window.
+        if(!cancelled)State.log(this,"手势未能完成，需重新定位");
+        return false;
     }
 }

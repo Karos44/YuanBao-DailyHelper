@@ -735,6 +735,10 @@ public class MainActivity extends Activity {
         Dialog d=buildAeroDialog("移除账号",p.providerLabel(),box,footer);
         cancelBtn.setOnClickListener(v->d.dismiss());
         delBtn.setOnClickListener(v->{
+            if(TaskService.current!=null&&TaskService.current.running){
+                Toast.makeText(this,"运行期间不能移除账号，请先停止任务",Toast.LENGTH_SHORT).show();
+                return;
+            }
             Accounts.deleteSlot(this,p.id);
             d.dismiss();
             refreshMineCards(true);
@@ -1900,7 +1904,7 @@ public class MainActivity extends Activity {
             if(badges[i]!=null)badges[i].setChecked(sel);
             if(cardBgs[i]!=null)cardBgs[i].setDimmed(!sel);
 
-            String raw=State.taskValue(this,acct,id).replace(Rules.NAMES[i]+"：","");
+            String raw=State.taskDetail(State.taskValue(this,acct,id));
 
             if(!sel){
                 dotStates[i]=0;
@@ -1908,14 +1912,14 @@ public class MainActivity extends Activity {
                 if(taskBars[i]!=null)taskBars[i].setProgress(0f,false);
                 continue;
             }
-            if(raw.contains("无此任务")){
+            if(raw.startsWith("今日无此任务")){
                 dotStates[i]=0;
                 if(taskStatus[i]!=null)taskStatus[i].setText("未上架");
                 if(taskBars[i]!=null)taskBars[i].setProgress(0f,false);
                 continue;
             }
             activeTotal++;
-            if(raw.contains("已完成")){
+            if(State.isTaskCompletedValue(raw)){
                 doneCount++;
                 dotStates[i]=2;
                 if(taskStatus[i]!=null)taskStatus[i].setText("已完成");
@@ -1923,8 +1927,7 @@ public class MainActivity extends Activity {
             }else{
                 int[] p=Rules.progressOrNull(raw);
                 if(p!=null){
-                    if(p[0]>=p[1]){doneCount++;dotStates[i]=2;}
-                    else dotStates[i]=1;
+                    dotStates[i]=1;
                     if(taskStatus[i]!=null)taskStatus[i].setText(p[0]+"/"+p[1]);
                     if(taskBars[i]!=null)taskBars[i].setProgress((float)p[0]/p[1],true);
                 }else{

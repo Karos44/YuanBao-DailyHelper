@@ -142,8 +142,301 @@ public class UiTest {
         ok(!plan.canWrite(page)&&plan.next(page)==null);
         ok(!plan.canWrite(null)&&!plan.ready(null)&&plan.next(null)==null);
     }
+    static Ui.Node row(Ui u,Ui.Node parent,String text,int y){
+        Ui.Node n=add(u,text,"","android.view.View",y);
+        if(parent!=null){parent.children.add(n);n.parent=parent;}
+        return n;
+    }
+
+    static Ui layeredDrawer(String sibling){
+        Ui page=new Ui();
+        Ui.Node drawer=row(page,null,"",550);
+        Ui.Node inner=row(page,drawer,"",600);
+        row(page,inner,"5元话费券",700);
+        row(page,inner,"立即兑换",1200);
+        Ui.Node price=row(page,drawer,"",800);
+        row(page,price,sibling,850);
+        return page;
+    }
+
+    static Ui splitDrawer(String first,String rest){
+        Ui page=layeredDrawer(first);
+        Ui.Node part=page.either(first);
+        row(page,part.parent,rest,850).rect=new Rect(550,850,700,898);
+        return page;
+    }
+
+    static void regressionChecks(){
+        Ui promo=new Ui();
+        row(promo,null,"活动可获3000积分",400);
+        Ui.Node close=row(promo,null,"关闭",500);
+        ok(!promo.hasRewardPopupText()&&promo.findRewardCloseButton()==null);
+        row(promo,null,"恭喜获得 1500积分",600);
+        close.desc="立即参与";
+        ok(promo.findRewardCloseButton()==null);
+        Ui.Node ad=add(promo,"去看看","","android.widget.Button",1300);
+        ad.rect=new Rect(520,1300,700,1380);ad.clickable=true;
+        ok(promo.findTemplateSendButton(720,1600)==null);
+        Ui shifted=new Ui();
+        row(shifted,null,"关闭",1250).desc=close.desc;
+        ok(shifted.current(close)==null);
+        shifted.nodes.get(0).rect=close.rect;
+        shifted.nodes.get(0).windowId=42;
+        ok(shifted.current(close)==null);
+
+        Ui cards=new Ui();
+        Ui.Node parent=row(cards,null,"",50);
+        row(cards,parent,"使用写作能力生成结果",200);
+        Ui.Node hidden=row(cards,parent,"(3/3)",210);hidden.visible=false;
+        Ui.Node counter=row(cards,parent,"(0/3)",250);
+        row(cards,parent,"拍摄题目生成结果",450);
+        row(cards,parent,"",495).desc="1/3";
+        row(cards,parent,"使用P图能力生成结果",700);
+        row(cards,parent,"(2/3)",760);
+        ok(cards.progressForId("writing")[0]==0);
+        ok(cards.progressForId("photo_question")[0]==1);
+        ok(cards.progressForId("photo_edit")[0]==2);
+        counter.visible=false;
+        ok(cards.progressForId("writing")==null);
+        ok(!Ui.texts(parent).contains("3/3"));
+        Ui shared=new Ui();
+        Ui.Node group=row(shared,null,"",40);
+        row(shared,group,"去写作",180);
+        row(shared,group,"去拍题 已领取",220);
+        ok(shared.progressForId("writing")==null);
+        ok(shared.progressForId("photo_question")[0]==1);
+        Ui offset=new Ui();
+        Ui.Node parentRow=row(offset,null,"",60);
+        row(offset,parentRow,"使用写作能力生成结果",200);
+        row(offset,parentRow,"拍摄题目生成结果",400);
+        row(offset,parentRow,"1/1",396).rect=new Rect(550,396,680,452);
+        ok(offset.progressForId("writing")==null);
+        int[] photo=offset.progressForId("photo_question");
+        ok(photo!=null&&photo[0]==1&&photo[1]==1);
+        for(String value:new String[]{"1/1","已领取"}){
+            Ui merged=new Ui();
+            Ui.Node listRoot=row(merged,null,"",60);
+            row(merged,listRoot,"使用写作能力生成结果",200);
+            row(merged,listRoot,"拍摄题目生成结果 使用P图能力生成结果",320);
+            row(merged,listRoot,value,370);
+            ok(merged.progressForId("writing")==null);
+            ok(merged.progressForId("photo_question")==null&&merged.progressForId("photo_edit")==null);
+            merged.either("拍摄题目生成结果 使用P图能力生成结果").enabled=false;
+            ok(merged.progressForId("writing")==null);
+        }
+
+        Ui wallet=new Ui();
+        row(wallet,null,"每日问元宝得积分",100);
+        row(wallet,null,"1500",180);
+        ok(wallet.readPoints(1600)==-1);
+        row(wallet,null,"我的积分 3000",75);
+        ok(wallet.welfare()&&!wallet.mallPage()&&wallet.readPoints(1600)==3000);
+        row(wallet,null,"全部商品",300);
+        ok(!wallet.welfare()&&wallet.mallPage());
+        Ui rewards=new Ui();
+        Ui.Node block=row(rewards,null,"",60);
+        row(rewards,block,"我的积分",80);
+        row(rewards,block,"1500",150);
+        row(rewards,block,"任务奖励",190);
+        ok(rewards.readPoints(1600)==-1);
+        row(rewards,block,"兑换商城",250);
+        row(rewards,block,"奖品记录",250);
+        ok(rewards.readPoints(1600)==-1);
+        Ui.Node rewardLabel=rewards.either("任务奖励");
+        rewardLabel.enabled=false;
+        ok(rewards.readPoints(1600)==-1);
+        rewardLabel.enabled=true;
+        row(rewards,block,"20500",80).rect=new Rect(550,80,700,128);
+        ok(rewards.readPoints(1600)==20500);
+        Ui other=new Ui();
+        row(other,null,"今日已完成",900);
+        ok(!other.dailyCompleted());
+        row(other,null,"每日问元宝",200);
+        row(other,null,"趣问元宝",500);
+        ok(!other.dailyCompleted());
+        Ui daily=new Ui();
+        row(daily,null,"每日问元宝",300);
+        Ui.Node boundary=row(daily,null,"拍摄题目生成结果",400);
+        Ui.Node badge=row(daily,null,"今日已完成",396);
+        badge.rect=new Rect(550,396,680,452);
+        ok(!daily.dailyCompleted());
+        boundary.text="拍摄题目生成结果 使用P图能力生成结果";
+        badge.rect=new Rect(550,460,680,508);
+        ok(!daily.dailyCompleted());
+        boundary.enabled=false;
+        ok(!daily.dailyCompleted());
+
+        Ui editor=new Ui();
+        row(editor,null,"发送",90).clickable=true;
+        add(editor,"草稿","","android.widget.EditText",1300);
+        Ui.Node send=row(editor,null,"发送",1300);
+        send.rect=new Rect(550,1300,650,1348);
+        ok(editor.findChatSendButton(720,1600)==send);
+        editor.nodes.remove(send);
+        ok(editor.findChatSendButton(720,1600)==null);
+
+        Ui list=new Ui();
+        for(int i=0;i<12;i++)row(list,null,"标签"+i,50*i);
+        Ui.Node timer=row(list,null,"剩余 08:05:01",850);
+        String key=list.scrollFingerprint();
+        timer.text="剩余 08:05:00";
+        ok(key.equals(list.scrollFingerprint()));
+        Ui.Node middle=list.nodes.get(5);
+        middle.rect=new Rect(48,300,542,348);
+        ok(!key.equals(list.scrollFingerprint()));
+        middle.rect=new Rect(48,250,542,298);
+        ok(key.equals(list.scrollFingerprint()));
+        row(list,null,"去P图 (1/3)",1000);
+        ok(!key.equals(list.scrollFingerprint()));
+
+        Ui mall=new Ui();
+        row(mall,null,"15元话费券",600);
+        row(mall,null,"兑换",700);
+        ok(!mall.findMallCard("5元话费券",720,1600).found);
+        ok(mall.findMallCard("15元话费券",720,1600).actionNode!=null);
+        ok(!Ui.productLabel("超值 15元话费券 20万积分","5元话费券"));
+        Ui confirm=new Ui();
+        Ui.Node title=row(confirm,null,"5元话费券",700);
+        Ui.Node price=row(confirm,null,"10万积分",900);
+        Ui.Node button=row(confirm,null,"立即兑换",1200);
+        MallCatalog.Item item=MallCatalog.findByName("5元话费券");
+        for(Ui split:new Ui[]{splitDrawer("所需积分：150,","500积分"),splitDrawer("所需积分：150","，500积分"),
+                splitDrawer("所需积分：100,","00积分"),layeredDrawer("所需积分：150,")}){
+            ok(!split.safeRedeem(split.either("立即兑换"),item,300000));
+        }
+        Ui exactPrice=splitDrawer("所需积分：100,","000积分");
+        ok(exactPrice.safeRedeem(exactPrice.either("立即兑换"),item,300000));
+        Ui detached=splitDrawer("所需积分：150",",");
+        row(detached,detached.either(",").parent,"500积分",850);
+        ok(!detached.safeRedeem(detached.either("立即兑换"),item,300000));
+        for(String sibling:new String[]{"所需积分：200000","20万积分","15元话费券 10万积分","","10万积分"}){
+            Ui sheet=layeredDrawer(sibling);
+            ok(sheet.safeRedeem(sheet.either("立即兑换"),item,300000)==sibling.equals("10万积分"));
+        }
+        Ui disabled=layeredDrawer("10万积分");
+        row(disabled,disabled.nodes.get(0),"所需积分：200000",940).enabled=false;
+        ok(!disabled.safeRedeem(disabled.either("立即兑换"),item,300000));
+        // Real WebView confirmation sheet overlaying background mall cards & sold-out items.
+        Ui webOverlay=new Ui();
+        Ui.Node webRoot=row(webOverlay,null,"",0);
+        Ui.Node bgMall=row(webOverlay,webRoot,"",100);
+        row(webOverlay,bgMall,"全部商品",120);
+        row(webOverlay,bgMall,"我的积分 300000",160);
+        row(webOverlay,bgMall,"15元话费券",300);
+        row(webOverlay,bgMall,"兑换",360);
+        row(webOverlay,bgMall,"已兑完",420);
+        Ui.Node sheetBox=row(webOverlay,webRoot,"",760);
+        Ui.Node sheetPriceBox=row(webOverlay,sheetBox,"",820);
+        Ui.Node sheetPrice=row(webOverlay,sheetPriceBox,"所需积分：100,000",840);
+        Ui.Node sheetActionBox=row(webOverlay,sheetBox,"",960);
+        row(webOverlay,sheetActionBox,"5元话费券",980);
+        Ui.Node sheetConfirm=row(webOverlay,sheetActionBox,"立即兑换",1180);
+        ok(webOverlay.safeRedeem(sheetConfirm,item,300000));
+        sheetPrice.text="所需积分：200,000";
+        ok(!webOverlay.safeRedeem(sheetConfirm,item,300000));
+        sheetPrice.text="所需积分：100,000";
+        row(webOverlay,sheetBox,"已达上限",900);
+        ok(!webOverlay.safeRedeem(sheetConfirm,item,300000));
+        // Unseparated split digits & drawer with outer balance+overprice and inner discount must be rejected.
+        for(Ui splitNoComma:new Ui[]{splitDrawer("所需积分：150","500积分"),splitDrawer("所需积分：1","5万积分")}){
+            ok(!splitNoComma.safeRedeem(splitNoComma.either("立即兑换"),item,300000));
+        }
+        Ui discountTrap=layeredDrawer("所需积分：200000");
+        row(discountTrap,discountTrap.nodes.get(0),"我的积分 300000",780);
+        row(discountTrap,discountTrap.either("立即兑换").parent,"优惠1000积分",1020);
+        ok(!discountTrap.safeRedeem(discountTrap.either("立即兑换"),item,300000));
+        // Long (>60-char) middle card text changes must change scrollFingerprint().
+        Ui longList=new Ui();
+        row(longList,null,"兑换商城",80);
+        Ui.Node longCard=row(longList,null,"这是一段超过六十个字符的普通活动说明文案用于验证滚屏指纹在固定顶部和底部栏时不会忽略长文本内容变化情况第一版内容继续补充长度到足够长",500);
+        row(longList,null,"底栏",1500);
+        String longFp=longList.scrollFingerprint();
+        longCard.text="这是一段超过六十个字符的普通活动说明文案用于验证滚屏指纹在固定顶部和底部栏时不会忽略长文本内容变化情况第二版内容继续补充长度到足够长";
+        ok(!longFp.equals(longList.scrollFingerprint()));
+        // Multi-line task title (height 96) owns a badge overlapping its top half (y=396..444).
+        Ui multiLine=new Ui();
+        row(multiLine,null,"每日问元宝得积分",300);
+        Ui.Node tallNext=row(multiLine,null,"拍摄题目生成结果 使用P图能力生成结果",400);
+        tallNext.rect=new Rect(48,400,400,496);tallNext.enabled=false;
+        Ui.Node tallDone=row(multiLine,null,"今日已完成",396);
+        tallDone.rect=new Rect(420,396,640,444);
+        ok(!multiLine.dailyCompleted());
+        ok(confirm.safeRedeem(button,item,200000));
+        ok(!confirm.safeRedeem(button,item,99999));
+        price.text="200,000积分";
+        ok(!confirm.safeRedeem(button,item,300000));
+        price.text="所需积分：200000";
+        ok(!confirm.safeRedeem(button,item,300000));
+        price.text="10万积分";
+        title.text="15元话费券";
+        ok(!confirm.safeRedeem(button,item,300000));
+        row(confirm,null,"5元话费券",600);
+        ok(!confirm.safeRedeem(button,item,300000));
+
+        title.text="15元话费券 10万积分";
+        ok(!confirm.safeRedeem(button,item,300000));
+        title.text="兑换";
+        ok(!confirm.safeRedeem(button,item,300000));
+        Ui wrapped=new Ui();
+        Ui.Node wrapper=row(wrapped,null,"",600);
+        row(wrapped,wrapper,"5元话费券",600);
+        Ui.Node sibling=row(wrapped,null,"兑换",700);
+        ok(wrapped.findMallCard(item.name,720,1600).actionNode==sibling);
+        row(wrapped,null,"15元话费券 30万积分",660);
+        ok(wrapped.findMallCard(item.name,720,1600).actionNode==null);
+
+        Ui auth=new Ui();
+        row(auth,null,"小明同学",200);
+        Ui.Node allow=row(auth,null,"允许",1200);allow.clickable=true;
+        ok(auth.authButton("小明同学")==null);
+        row(auth,null,"腾讯元宝申请使用",500);
+        ok(auth.authButton("小明")==null);
+        ok(auth.authButton("小明同学")==allow);
+        Ui.Node second=row(auth,null,"当前账号：乙",270);
+        ok(auth.authButton("小明同学")==null);
+        second.text="切换账号";
+        ok(auth.authButton("小明同学")==null);
+        second.text="其他账号";
+        ok(auth.authButton("小明同学")==null);
+        second.text="乙";
+        ok(auth.authButton("小明同学")==null);
+        second.text="当前账号：小明同学";
+        ok(auth.authButton("小明同学")==allow);
+        Ui request=new Ui();
+        Ui.Node permission=row(request,null,"腾讯元宝申请使用乙的头像和昵称",200);
+        Ui.Node identity=row(request,null,"甲",400);
+        Ui.Node consent=row(request,null,"允许",1200);
+        consent.clickable=true;
+        ok(request.authButton("甲")==null);
+        permission.text="腾讯元宝申请获得乙";
+        ok(request.authButton("甲")==null);
+        permission.text="腾讯元宝申请使用甲的朋友的头像";
+        ok(request.authButton("甲")==null);
+        permission.text="腾讯元宝申请使用甲的头像和昵称";
+        ok(request.authButton("甲")==consent);
+        permission.text="腾讯元宝申请使用";
+        identity.text="头像";
+        ok(request.authButton("头像")==null);
+        ok(request.authButton("允许")==null);
+        ok(request.authButton(permission.text)==null);
+        Ui bindings=new Ui();
+        Ui.Node mergedBindings=row(bindings,null,"微信 甲 QQ 乙",300);
+        ok(bindings.detectProviderInAccountSettings().isEmpty());
+        mergedBindings.text="微信 甲";
+        ok(bindings.detectProviderInAccountSettings().equals("wx"));
+        Ui adCard=new Ui();
+        Ui.Node adParent=row(adCard,null,"立即参与",400);
+        adParent.clickable=true;
+        Ui.Node x=row(adCard,adParent,"关闭",410);
+        ok(!Ui.safeCloseTarget(x,720,1600));
+        adParent.text="";
+        adParent.rect=new Rect(0,100,720,1500);
+        ok(!Ui.safeCloseTarget(x,720,1600));
+    }
+
     public static void main(String[] args){
         photoPlanChecks();
+        regressionChecks();
         // Chat homepage with direct Welfare Center pill and top-right "新建对话" button.
         Ui chat=new Ui();add(chat,"","抽屉页入口","android.view.View",92);
         add(chat,"","新建对话","android.view.View",92);

@@ -126,15 +126,10 @@ public final class Accounts {
         String norm = Rules.normalized(nickname);
         if (norm.isEmpty()) return "";
         List<Profile> profiles = list(c);
-        for (Profile p : profiles) {
-            String pn = Rules.normalized(p.nickname);
-            if (!pn.isEmpty() && pn.equals(norm)) return p.id;
-        }
-        if (norm.length() < 2) return "";
         String matched = "";
         for (Profile p : profiles) {
             String pn = Rules.normalized(p.nickname);
-            if (pn.length() >= 2 && (pn.contains(norm) || norm.contains(pn))) {
+            if (!pn.isEmpty() && pn.equals(norm)) {
                 if (!matched.isEmpty()) return "";
                 matched = p.id;
             }
@@ -189,11 +184,27 @@ public final class Accounts {
             ed.putBoolean("acct_" + providerId + "_auto_redeem", prefs.getBoolean("auto_redeem", false));
             int legacyPts = prefs.getInt("last_points", -1);
             if (legacyPts >= 0) ed.putInt("acct_" + providerId + "_points", legacyPts);
+            int done = 0, total = 0;
+            String today = State.day();
+            boolean hasToday = false;
             for (String taskId : Rules.IDS) {
                 String d = prefs.getString("task_day_" + taskId, "");
                 String v = prefs.getString("task_" + taskId, "");
-                if (!d.isEmpty()) ed.putString("task_day_" + providerId + "_" + taskId, d);
-                if (!v.isEmpty()) ed.putString("task_" + providerId + "_" + taskId, v);
+                boolean current = today.equals(d) && !v.isEmpty();
+                if (current) {
+                    ed.putString("task_day_" + providerId + "_" + taskId, d);
+                    ed.putString("task_" + providerId + "_" + taskId, v);
+                    hasToday = true;
+                }
+                if (!prefs.getBoolean("selected_" + taskId, true)) continue;
+                if (current && State.taskDetail(v).startsWith("今日无此任务")) continue;
+                total++;
+                if (current && State.isTaskCompletedValue(v)) done++;
+            }
+            if (hasToday) {
+                ed.putString("acct_" + providerId + "_task_day", today)
+                    .putInt("acct_" + providerId + "_done", done)
+                    .putInt("acct_" + providerId + "_total", total);
             }
         }
         ed.apply();
@@ -304,6 +315,11 @@ public final class Accounts {
             if (k.startsWith("acct_" + id + "_") || k.startsWith("task_" + id + "_") || k.startsWith("task_day_" + id + "_")) {
                 ed.remove(k);
             }
+        }
+        if (ids.isEmpty()) {
+            ed.remove("last_points").remove("auto_redeem").remove("redeem_items")
+                .remove("redeem_day").remove("redeem_summary").remove("auto_done");
+            for (String taskId : Rules.IDS) ed.remove("task_day_" + taskId).remove("task_" + taskId);
         }
         if (ids.size() < MAX_SLOTS) ed.putBoolean("dual_switch_enabled", false);
         if (id.equals(prefs.getString("acct_active", ""))) {

@@ -1,0 +1,597 @@
+package local.yuanbao.helper;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Rect;
+import android.util.DisplayMetrics;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.function.Consumer;
+
+/** Deterministic replays of the production Engine, including account storage and reporting. */
+public class EngineFlowTest {
+    static int checks;
+    static void ok(boolean value){if(!value)throw new AssertionError("flow check "+(checks+1));checks++;}
+    interface Action {void run()throws Exception;}
+    static void fails(Action action,String reason)throws Exception{
+        try{action.run();throw new AssertionError("Expected "+reason);}
+        catch(IllegalStateException e){if(!e.getMessage().contains(reason))throw e;checks++;}
+    }
+
+    static final class Store extends Context {
+        final Map<String,Object> data=new HashMap<>();
+        final Map<String,Object> changes=new HashMap<>();
+        final SharedPreferences prefs=(SharedPreferences)Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{SharedPreferences.class,SharedPreferences.Editor.class},(self,method,args)->{
+            String op=method.getName();
+            if(op.equals("getAll"))return new HashMap<>(data);
+            if(op.startsWith("get"))return data.getOrDefault(args[0],args[1]);
+            if(op.equals("edit"))return self;
+            if(op.startsWith("put"))changes.put((String)args[0],args[1]);
+            else if(op.equals("remove"))changes.put((String)args[0],null);
+            else if(op.equals("apply")){
+                changes.forEach((k,v)->{if(v==null)data.remove(k);else data.put(k,v);});
+                changes.clear();
+            }else throw new AssertionError(op);
+            return self;
+        });
+        @Override public SharedPreferences getSharedPreferences(String name,int mode){return prefs;}
+    }
+
+    static class Replay extends Engine {
+        final Store store;
+        final DisplayMetrics dm=new DisplayMetrics();
+        long time;
+        Ui page;
+        int taps,backs,pulls,ups,downs;
+        boolean reward,stopped;
+        final List<String> logs=new ArrayList<>();
+        Consumer<String> onAction=label->{};
+        Replay(){this(new Store());}
+        Replay(Store store){
+            super(store,null,0);this.store=store;
+            dm.widthPixels=720;dm.heightPixels=1600;dm.density=2;
+        }
+        @Override long now(){return time;}
+        @Override void pause(long ms){time+=ms;}
+        @Override void log(String message){logs.add(message);}
+        @Override boolean cancelled(){return stopped;}
+        @Override boolean unlocked(){return true;}
+        @Override String lastActivity(){return "";}
+        @Override boolean rewardVisible(){return reward;}
+        @Override void clearRewardCache(){}
+        @Override Ui snapshot(){return page;}
+        @Override DisplayMetrics metrics(){return dm;}
+        @Override void back(){if(++backs>50)throw new AssertionError("BACK loop");onAction.accept("BACK");}
+        @Override void bringForward(){pulls++;onAction.accept("FOREGROUND");}
+        @Override boolean tapNative(Ui.Node n,boolean closing){return false;}
+        @Override boolean tryTap(float x,float y)throws Exception{return gesture(x,y,x,y,65);}
+        @Override boolean gesture(float x,float y,float x2,float y2,long ms)throws Exception{
+            check();
+            if(y!=y2){
+                if(y>y2)ups++;else downs++;
+                onAction.accept(y>y2?"UP":"DOWN");
+            }else{
+                taps++;
+                String label="unmatched";
+                if(page!=null)for(Ui.Node n:page.nodes){
+                    Rect r=n.rect;
+                    if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom)label=n.text.isEmpty()?n.desc:n.text;
+                }
+                onAction.accept(label);
+            }
+            return true;
+        }
+        @Override void input(String value){
+            Ui.Node field=page.inputEditor();
+            if(field==null)throw new AssertionError("No editor");
+            field.text=value;
+        }
+    }
+
+    static Ui.Node label(Ui page,String text,int top){return UiTest.row(page,null,text,top);}
+    static Ui page(String text){Ui page=new Ui();label(page,text,300);return page;}
+    static Ui editor(String title){
+        Ui u=page(title);
+        UiTest.add(u,"","","android.widget.EditText",1300);
+        Ui.Node send=UiTest.add(u,"发送","","android.widget.Button",1300);
+        send.clickable=true;send.rect=new Rect(550,1300,650,1348);
+        return u;
+    }
+
+    // The entry snapshot exposes inline fractions. On re-entry WebView flattens
+    // the bottom three cards into one parent with separate title and count nodes.
+    static class DailyRun extends Replay {
+        boolean daily,writing,photo,edit,inline=true,offscreen;
+        DailyRun(boolean offscreen){
+            this.offscreen=offscreen;
+            onAction=this::transition;
+            welfarePage();
+        }
+        void welfarePage(){
+            page=page("每日问元宝得积分");
+            Ui.Node ask=label(page,daily?"今日已完成":"去提问",360);
+            if(offscreen)ask.rect=new Rect(730,360,890,408);
+            label(page,"试试大家都在玩的模版 (3/3)",480);
+            label(page,"点击查看趣味内容 (1/1)",560);
+            Ui.Node group=label(page,"",640);
+            card(group,"使用写作能力生成结果","去写作",writing,700);
+            card(group,"拍摄题目生成结果","去拍题",photo,910);
+            card(group,"使用P图能力生成结果","去P图",edit,1120);
+        }
+        void card(Ui.Node group,String title,String action,boolean done,int y){
+            String count=done?"(1/1)":"(0/1)";
+            UiTest.row(page,group,title+(inline?count:""),y);
+            if(!inline)UiTest.row(page,group,count,y+50);
+            Ui.Node button=UiTest.row(page,group,action,y+100);
+            if(action.equals("去拍题")){button.text="";button.desc=action;}
+        }
+        void transition(String action){
+            inline=false;
+            switch(action){
+                case "BACK":welfarePage();break;
+                case "去提问":page=editor("抽屉页入口");break;
+                case "去写作":page=editor("选择写作类型");break;
+                case "去拍题":page=page("案例演示");break;
+                case "案例演示":
+                    page=page("用示例体验 拍单题");
+                    UiTest.add(page,"","拍摄","android.view.View",1300);break;
+                case "拍摄":page=page("确认");break;
+                case "确认":photo=true;welfarePage();break;
+                case "去P图":page=page("IP角色");break;
+                case "IP角色":page=page("小番茄");break;
+                case "小番茄":
+                    page=editor("智能P图");label(page,"小番茄",500);label(page,"胶片柔光",800);break;
+                case "胶片柔光":page.inputEditor().text="变为胶片柔光";break;
+                case "发送":
+                    if(page.writingMode())writing=true;
+                    else if(page.photoEditor())edit=true;
+                    else if(page.chatReady())daily=true;
+                    else throw new AssertionError("Unexpected send");
+                    welfarePage();break;
+                case "":break; // focus composer
+                default:throw new AssertionError("Unexpected gesture "+action);
+            }
+        }
+    }
+
+    static void fullRun()throws Exception{
+        DailyRun flat=new DailyRun(false);
+        flat.inline=false;
+        flat.welfarePage();
+        Engine.Summary initial=flat.run(true);
+        String before=State.report(flat.store);
+        ok(initial.completed==2&&initial.skipped==0&&before.contains("2 / 6"));
+        for(String name:new String[]{"每日提问","写作主题","拍题案例","P图模板"})
+            ok(before.contains(name+"：0/1 · 还差1次"));
+        ok(flat.run(false).completed==6&&State.isTodayAllCompleted(flat.store));
+
+        DailyRun clipped=new DailyRun(true);
+        Engine.Summary partial=clipped.run(false);
+        ok(partial.completed==5&&partial.failed==1&&partial.skipped==0);
+        ok(clipped.writing&&clipped.photo&&clipped.edit&&!clipped.daily);
+        String report=State.report(clipped.store);
+        ok(!report.contains("未能定位任务进度")&&report.contains("越界"));
+        DailyRun normal=new DailyRun(false);
+        Engine.Summary all=normal.run(false);
+        ok(all.failed==0&&all.completed==6&&normal.daily&&normal.writing&&normal.photo&&normal.edit);
+        ok(State.isTodayAllCompleted(normal.store));
+    }
+
+    static void recovery()throws Exception{
+        Replay r=new Replay();
+        Ui.Node gone=label(new Ui(),"关闭",300);
+        r.page=page("去看看");
+        fails(()->r.tap(gone),"目标已消失");
+        fails(()->r.tapGesture(gone),"目标已消失");
+        r.page=null;
+        fails(()->r.tapGesture(gone),"离开前台");
+        ok(r.taps==0);
+        r.waitPage(4000);
+        ok(r.pulls==1);
+        Replay outside=new Replay();
+        outside.waitPage(4000);
+        ok(outside.pulls==0);
+        outside.onAction=a->outside.page=page("每日问元宝");
+        ok(outside.waitPage(4000)!=null&&outside.pulls==1);
+
+        for(int branch=0;branch<3;branch++){
+            Replay stuck=new Replay();
+            stuck.page=page("恭喜获得 1500积分");
+            label(stuck.page,"返回",50);
+            if(branch==1)label(stuck.page,"关闭",1200);
+            if(branch==2)stuck.reward=true;
+            stuck.waitPage(20000);
+            ok(stuck.backs+stuck.taps==3);
+            ok(!stuck.dismissOverlays()&&stuck.time<10000);
+            fails(()->stuck.tap(stuck.page.either("返回")),"弹窗仍未关闭");
+            ok(stuck.backs+stuck.taps==3);
+            stuck.reward=false;stuck.page=page("每日问元宝");
+            ok(stuck.recoverToHome());
+        }
+        Replay lost=new Replay();
+        lost.page=page("活动详情");
+        ok(!lost.recoverToHome()&&lost.backs==7);
+        lost.onAction=a->{if(lost.backs==12)lost.page=page("每日问元宝 今日任务");};
+        ok(lost.run(true).failed==0&&lost.page.welfare());
+
+        Replay moved=new Replay();
+        moved.page=page("使用写作能力生成结果");
+        label(moved.page,"去写作",1490);
+        moved.onAction=a->moved.page=page("每日问元宝");
+        fails(()->moved.tapWelfareAction("去写作",6),"入口消失");
+        ok(moved.taps==0);
+    }
+
+    static void guardedActions()throws Exception{
+        Replay stuck=new Replay();
+        stuck.page=page("恭喜获得 1500积分");
+        fails(()->stuck.center(false),"弹窗仍未关闭");
+        ok(stuck.backs==3&&stuck.taps==0);
+        stuck.pressBack();
+        ok(stuck.backs==3);
+        stuck.reward=true;
+        ok(stuck.waitPage(2000)==null&&stuck.backs==3&&stuck.taps==0);
+        label(stuck.page,"关闭",1200);
+        ok(stuck.waitPage(2000)==null&&stuck.backs==3&&stuck.taps==0);
+        stuck.reward=false;
+        stuck.page=page("每日问元宝");
+        ok(stuck.waitPage(2000)==stuck.page);
+
+        Replay ad=new Replay();
+        ad.page=page("恭喜获得 1500积分");
+        Ui.Node card=label(ad.page,"立即参与",500);
+        card.rect=new Rect(0,400,720,1400);card.clickable=true;
+        UiTest.row(ad.page,card,"关闭",550).rect=new Rect(600,550,650,600);
+        fails(()->ad.center(false),"弹窗仍未关闭");
+        ok(ad.taps==0&&ad.backs==3);
+        Replay detail=new Replay();
+        detail.page=page("活动详情");
+        Ui.Node banner=label(detail.page,"立即参与",500);
+        banner.rect=new Rect(0,400,720,1400);banner.clickable=true;
+        UiTest.row(detail.page,banner,"关闭",550).rect=new Rect(600,550,650,600);
+        detail.pressBack();
+        ok(detail.backs==1&&detail.taps==0);
+
+        class BitmapReplay extends Replay {
+            long sampledAt=-1250;
+            boolean cached;
+            int samples;
+            @Override boolean rewardVisible(){
+                if(time-sampledAt<1250)return cached;
+                sampledAt=time;samples++;
+                return cached=true;
+            }
+            @Override void clearRewardCache(){cached=false;}
+        }
+        BitmapReplay bitmap=new BitmapReplay();
+        bitmap.page=page("每日问元宝");
+        label(bitmap.page,"去提问",500);
+        fails(()->bitmap.center(false),"弹窗仍未关闭");
+        ok(bitmap.taps==1&&bitmap.backs==2&&bitmap.samples==4);
+        fails(()->bitmap.tap(bitmap.page.either("去提问")),"弹窗仍未关闭");
+        ok(bitmap.taps==1&&bitmap.backs==2);
+        BitmapReplay shortWait=new BitmapReplay();
+        shortWait.page=page("每日问元宝");
+        ok(shortWait.waitPage(1000)==null&&shortWait.samples==4&&shortWait.taps==1);
+        BitmapReplay changed=new BitmapReplay(){
+            @Override boolean rewardVisible(){
+                page=page("每日问元宝得积分");
+                return super.rewardVisible();
+            }
+        };
+        changed.page=page("每日问元宝");
+        ok(changed.waitPage(4000)==null&&changed.samples==4&&changed.taps==0);
+
+        Replay auth=new Replay();
+        auth.page=page("腾讯元宝申请使用");
+        label(auth.page,"当前账号：乙",500);
+        label(auth.page,"甲",650);
+        label(auth.page,"允许",1100).clickable=true;
+        ok(!auth.authorizeExternal(auth.page,"甲","com.tencent.mm")&&auth.taps==0);
+    }
+
+    static Ui scrollPage(int i){
+        Ui u=new Ui();
+        for(int j=0;j<12;j++)label(u,"固定"+j,j*30);
+        label(u,"每日问元宝",400);
+        label(u,"第"+i+"屏",650);
+        if(i==5)label(u,"使用P图能力生成结果 (2/3)",900);
+        return u;
+    }
+    static Ui fixedHeader(int step){
+        Ui u=new Ui();
+        label(u,"兑换商城",80);label(u,"奖品记录",120);label(u,"规则",160);
+        label(u,"每日问元宝",250);label(u,"今日已完成",300);
+        label(u,"试试大家都在玩的模版 (3/3)",400);
+        label(u,"点击查看趣味内容 (1/1)",500);
+        label(u,"使用写作能力生成结果 (1/1)",600);
+        label(u,"拍摄题目生成结果 (1/1)",700);
+        label(u,"普通卡片"+step,850);
+        if(step>=4)label(u,"使用P图能力生成结果 (0/1)",1000);
+        label(u,"底部导航",1500);
+        return u;
+    }
+    static void scanning()throws Exception{
+        Replay moving=new Replay();
+        moving.page=fixedHeader(0);
+        moving.onAction=a->moving.page=fixedHeader(Math.min(moving.ups,4));
+        Engine.TaskInfo last=moving.scanWelfare().get("photo_edit");
+        ok(moving.ups==4&&last.present&&last.done==0&&last.total==1);
+        moving.ups=0;moving.page=fixedHeader(0);
+        Engine.Summary partial=moving.run(false);
+        ok(partial.scanComplete&&partial.completed==5&&partial.failed==1&&partial.skipped==0);
+        ok(!TaskService.shouldMarkAutoDone(true,false,partial));
+        Replay r=new Replay();
+        r.page=scrollPage(0);
+        r.onAction=a->r.page=scrollPage(r.ups);
+        Engine.TaskInfo info=r.scanWelfare().get("photo_edit");
+        ok(info.present&&info.done==2&&info.total==3&&r.ups==5);
+        r.page=scrollPage(0);r.ups=0;
+        ok(r.locateProgress("photo_edit")[0]==2&&r.ups==5);
+        r.page=scrollPage(0);r.ups=0;
+        r.onAction=a->{if(r.ups>=2)r.page=scrollPage(5);};
+        ok(r.scanWelfare().get("photo_edit").present);
+        Replay empty=new Replay();
+        empty.page=page("当日凌晨0点更新任务");
+        fails(()->empty.run(false),"未识别到任何任务");
+        ok(empty.backs==1&&!empty.store.data.containsKey("auto_done"));
+        Replay one=new Replay();
+        one.page=page("点击查看趣味内容");
+        label(one.page,"趣味卡片",450).clickable=true;
+        Engine.TaskInfo single=new Engine.TaskInfo();single.present=true;
+        ok(!one.runCounted("fun",single)&&one.taps==1);
+        Replay camera=new Replay();
+        camera.page=page("拍摄题目生成结果");
+        UiTest.add(camera.page,"","去拍题","android.view.View",500);
+        camera.onAction=a->{
+            if(a.equals("去拍题"))camera.page=page("案例演示");
+            else if(a.equals("案例演示"))camera.page=null;
+        };
+        fails(camera::photo,"拍题案例页未打开");
+        ok(camera.taps==2);
+        Replay wrongPage=new Replay();
+        wrongPage.page=page("使用写作能力生成结果");
+        label(wrongPage.page,"去写作",450);
+        wrongPage.onAction=a->wrongPage.page=editor("活动详情");
+        fails(()->wrongPage.writing(0),"未进入写作页");
+        ok(wrongPage.page.inputEditor().text.isEmpty());
+        DailyRun unsent=new DailyRun(false);
+        unsent.onAction=a->{if(!a.equals("发送"))unsent.transition(a);};
+        fails(unsent::runDaily,"未确认草稿已提交");
+        ok(!unsent.daily);
+    }
+
+    static void completionPolicy()throws Exception{
+        for(boolean persistent:new boolean[]{true,false}){
+            Replay r=new Replay();
+            State.saveTaskValue(r.store,"","writing","写作主题：0/1");
+            r.page=page("点击查看趣味内容 (1/1)");
+            label(r.page,"每日问元宝 今日已完成",190);
+            label(r.page,"今日已完成",245);
+            Ui first=r.page;
+            r.onAction=a->{
+                if(a.equals("UP")&&(persistent||r.ups==1))r.page=null;
+                if(a.equals("FOREGROUND")){
+                    r.page=first;
+                    if(!persistent)label(first,"使用写作能力生成结果 (1/1)",550);
+                }
+            };
+            Engine.Summary result=r.run(false);
+            ok(r.pulls==1&&r.ups>=2);
+            if(persistent){
+                ok(!result.scanComplete&&result.failed>0&&result.skipped==0);
+                ok(TaskService.reportReason(false,result).contains("扫描不完整"));
+                ok(State.taskValue(r.store,"","writing").equals("写作主题：0/1"));
+                ok(!TaskService.shouldMarkAutoDone(true,false,result));
+            }else{
+                ok(result.scanComplete&&result.failed==0&&result.completed==3);
+                ok(TaskService.shouldMarkAutoDone(true,false,result));
+                ok(!TaskService.shouldMarkAutoDone(false,false,result));
+                ok(!TaskService.shouldMarkAutoDone(true,true,result));
+            }
+        }
+        Engine.Summary empty=new Engine.Summary();
+        empty.scanComplete=true;empty.skipped=6;
+        ok(!TaskService.shouldMarkAutoDone(true,false,empty));
+        ok(!TaskService.shouldMarkAutoDone(true,false,null));
+        Replay moving=new Replay();
+        moving.page=scrollPage(0);
+        moving.onAction=a->moving.page=scrollPage(moving.ups);
+        Engine.Summary limited=moving.run(false);
+        ok(!limited.scanComplete&&!TaskService.shouldMarkAutoDone(true,false,limited));
+        ok(State.taskValue(moving.store,"","writing").equals("待检查"));
+
+        DailyRun dual=new DailyRun(false){
+            @Override boolean switchToAccount(String provider){return false;}
+        };
+        Accounts.registerOrUpdate(dual.store,"wx","甲","");
+        Accounts.registerOrUpdate(dual.store,"qq","乙","");
+        Accounts.setDualSwitchEnabled(dual.store,true);
+        label(dual.page,"Hi，甲",100);
+        Engine.Summary result=dual.run(false);
+        ok(result.completed==6&&result.failed==1);
+        ok(!TaskService.shouldMarkAutoDone(true,false,result));
+        String body=TaskService.reportReason(false,result)+"\n"+State.report(dual.store);
+        ok(body.contains("第二账号（QQ）切换失败，未执行该账号任务")&&body.contains("6 / 6"));
+        ok(!body.contains("有 1 项")&&!body.contains("全部核验完成"));
+    }
+
+    static void isolation()throws Exception{
+        Replay timeout=new Replay(){
+            @Override boolean runDaily()throws Exception{sleep(181000);return false;}
+        };
+        timeout.page=page("每日问元宝");
+        label(timeout.page,"去提问",350);
+        label(timeout.page,"点击查看趣味内容 (1/1)",600);
+        Engine.Summary summary=timeout.run(false);
+        ok(summary.failed==1&&summary.completed==1);
+        ok(State.taskValue(timeout.store,"","daily").contains("超时"));
+        ok(State.isTaskCompletedValue(State.taskValue(timeout.store,"","fun")));
+
+        Replay dual=new Replay(){
+            @Override boolean switchToAccount(String provider){return false;}
+        };
+        Accounts.registerOrUpdate(dual.store,"wx","甲","");
+        Accounts.registerOrUpdate(dual.store,"qq","乙","");
+        Accounts.setDualSwitchEnabled(dual.store,true);
+        dual.page=page("Hi，甲");
+        label(dual.page,"点击查看趣味内容 (1/1)",600);
+        Engine.Summary switched=dual.run(false);
+        ok(switched.completed==1&&switched.failed==1);
+        ok(State.isTaskCompletedValue(State.taskValue(dual.store,"wx","fun")));
+        ok(State.taskValue(dual.store,"qq","fun").equals("待检查"));
+
+        Replay pinned=new Replay(){
+            @Override boolean runDaily(){
+                Accounts.setActiveId(store,"qq");
+                return true;
+            }
+        };
+        Accounts.registerOrUpdate(pinned.store,"wx","甲","");
+        Accounts.registerOrUpdate(pinned.store,"qq","乙","");
+        pinned.page=page("Hi，甲");
+        label(pinned.page,"每日问元宝",350);
+        label(pinned.page,"去提问",400);
+        label(pinned.page,"点击查看趣味内容 (1/1)",500);
+        ok(pinned.run(false).completed==2);
+        ok(Accounts.get(pinned.store,"wx").todayDone==2&&Accounts.get(pinned.store,"qq").todayDone==0);
+        ok(State.taskValue(pinned.store,"qq","daily").equals("待检查"));
+        ok(State.isTaskCompletedValue(State.taskValue(pinned.store,"wx","daily")));
+
+        Replay staleAccount=new Replay();
+        Accounts.registerOrUpdate(staleAccount.store,"wx","旧账号","");
+        ok(staleAccount.syncCurrentAccount("").isEmpty());
+        staleAccount.stopped=true;
+        fails(()->staleAccount.tap(label(new Ui(),"去提问",400)),"已停止运行");
+        ok(staleAccount.taps==0);
+    }
+
+    static void unknownAccounts()throws Exception{
+        Replay conflict=new Replay();
+        Accounts.registerOrUpdate(conflict.store,"wx","甲","");
+        State.saveTaskValue(conflict.store,"wx","daily","每日提问：已完成");
+        State.setAutoRedeemEnabled(conflict.store,true);
+        State.setRedeemItems(conflict.store,Collections.singleton("5元话费券"));
+        Accounts.registerOrUpdate(conflict.store,"qq","乙","");
+        conflict.page=page("福利中心");
+        label(conflict.page,"创建分组",400);
+        Ui.Node greeting=label(conflict.page,"Hi，甲",100);
+        UiTest.add(conflict.page,"","头像","android.view.View",1200).rect=new Rect(50,1200,120,1270);
+        label(conflict.page,"丙",1210).rect=new Rect(150,1210,390,1258);
+        fails(()->conflict.run(false),"首页与侧边栏昵称不符");
+        greeting.visible=false;
+        fails(()->conflict.run(false),"无法唯一确认侧边栏账号");
+        ok(conflict.taps==0&&conflict.backs==0&&Accounts.activeId(conflict.store).equals("qq"));
+        ok(State.taskValue(conflict.store,"wx","daily").equals("每日提问：已完成"));
+        for(String scenario:new String[]{"第三账号","同名","双绑定"}){
+            Replay r=new Replay();
+            boolean same=scenario.equals("同名"),both=scenario.equals("双绑定");
+            Accounts.registerOrUpdate(r.store,"wx","甲","");
+            State.saveTaskValue(r.store,"wx","daily","每日提问：已完成");
+            State.setAutoRedeemEnabled(r.store,true);
+            State.setRedeemItems(r.store,Collections.singleton("5元话费券"));
+            Accounts.registerOrUpdate(r.store,"qq",same?"甲":"乙","");
+            String prior=Accounts.activeId(r.store);
+            r.page=page("福利中心");
+            label(r.page,"创建分组",400);
+            label(r.page,"设置",500);
+            if(!both)label(r.page,same?"Hi，甲":"Hi，丙",100);
+            r.onAction=a->{
+                switch(a){
+                    case "设置":r.page=page("账号设置");break;
+                    case "账号设置":
+                        r.page=page("账号设置");
+                        label(r.page,"绑定账号",400);
+                        label(r.page,"微信 丙",500);
+                        if(both)label(r.page,"QQ 乙",650);
+                        break;
+                    case "BACK":r.page=page("点击查看趣味内容 (1/1)");break;
+                    default:throw new AssertionError("Unauthorized action "+a);
+                }
+            };
+            fails(()->r.run(false),same?"昵称相同":"无法确认当前账号");
+            ok(r.taps==(same?0:2)&&Accounts.activeId(r.store).equals(prior));
+            ok(State.taskValue(r.store,"wx","daily").equals("每日提问：已完成"));
+            ok(State.taskValue(r.store,"wx","fun").equals("待检查"));
+            ok(State.lastRedeemSummary(r.store).isEmpty());
+        }
+    }
+
+    static void redemption()throws Exception{
+        for(String sibling:new String[]{"所需积分：200000","20万积分","15元话费券 10万积分","所需积分：150,"}){
+            Replay r=new Replay();
+            State.setAutoRedeemEnabled(r.store,true);
+            State.setRedeemItems(r.store,Collections.singleton("5元话费券"));
+            r.page=page("全部商品");
+            label(r.page,"我的积分 300000",120);
+            label(r.page,"5元话费券",600);
+            label(r.page,"兑换",700);
+            r.onAction=a->{
+                if(a.equals("兑换"))r.page=sibling.endsWith(",")?UiTest.splitDrawer(sibling,"500积分"):UiTest.layeredDrawer(sibling);
+                else if(!a.equals("BACK"))throw new AssertionError("Unsafe confirmation "+a);
+            };
+            r.runAutoRedeem();
+            ok(r.taps==1&&State.lastRedeemSummary(r.store).contains("确认信息不符"));
+        }
+        for(String drawer:new String[]{"15元话费券","5元话费券","正确商品"}){
+            Replay r=new Replay();
+            State.setAutoRedeemEnabled(r.store,true);
+            State.setRedeemItems(r.store,Collections.singleton("5元话费券"));
+            r.page=page("全部商品");
+            label(r.page,"我的积分 300000",120);
+            label(r.page,"5元话费券",600);
+            label(r.page,"兑换",700);
+            boolean safe=drawer.equals("正确商品");
+            r.onAction=a->{
+                if(a.equals("兑换")){
+                    r.page=page(safe?"5元话费券":drawer);
+                    label(r.page,safe?"10万积分":"20万积分",800);
+                    label(r.page,"立即兑换",1200);
+                }else if(a.equals("立即兑换")){
+                    if(!safe)throw new AssertionError("wrong product or price");
+                    r.page=page("去使用");
+                }else if(a.equals("去使用"))r.page=page("订单详情");
+            };
+            r.runAutoRedeem();
+            ok(r.taps==(safe?3:1));
+            ok(State.lastRedeemSummary(r.store).contains(safe?"成功兑换":"确认信息不符"));
+        }
+    }
+
+    static void reports(){
+        Store store=new Store();
+        State.saveTaskValue(store,"","daily","每日提问：未完成（0/1（去提问未进入可输入的聊天页））");
+        State.saveTaskValue(store,"","same_template","同款模版：已完成");
+        State.saveTaskValue(store,"","fun","趣味问答：已完成");
+        State.saveTaskValue(store,"","writing","写作主题：未完成（页面显示已完成 1/1）");
+        State.saveTaskValue(store,"","photo_question","拍题案例：0/1");
+        State.saveTaskValue(store,"","photo_edit","P图模板：尚未完成");
+        State.setLastPoints(store,3000);
+        ok(Accounts.registerOrUpdate(store,"wx","天之骄子","").accepted);
+        Accounts.Profile p=Accounts.get(store,"wx");
+        ok(p.todayDone==2&&p.todayTotal==6&&p.lastPoints==3000);
+        String report=State.report(store);
+        ok(report.contains("2 / 6")&&report.contains("0/1 · 未完成（去提问未进入可输入的聊天页）"));
+        ok(report.contains("0/1 · 还差1次")&&report.contains("写作主题：未完成"));
+        ok(!State.isTaskCompletedValue("尚未完成（已完成 1/1）"));
+        ok(!State.isTodayAllCompleted(store));
+        Accounts.deleteSlot(store,"wx");
+        ok(State.lastPoints(store)==-1&&State.taskValue(store,"","fun").equals("待检查"));
+        Accounts.registerOrUpdate(store,"qq","其他用户","");
+        ok(Accounts.get(store,"qq").todayTotal==0&&State.lastPoints(store)==-1);
+    }
+
+    public static void main(String[] args)throws Exception{
+        fullRun();
+        recovery();
+        guardedActions();
+        scanning();
+        completionPolicy();
+        isolation();
+        unknownAccounts();
+        redemption();
+        reports();
+        System.out.println(checks+" engine flow & account checks passed");
+    }
+}

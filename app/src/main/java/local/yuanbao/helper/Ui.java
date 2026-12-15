@@ -6,9 +6,11 @@ import java.util.*;
 
 final class Ui {
     static class Node {
+        int windowId;
         String text,desc,cls,id;boolean enabled,clickable,visible,hint,password,focused;Rect rect=new Rect();Node parent;
         List<Node> children=new ArrayList<>();
-        boolean shown(){return enabled&&visible&&rect.width()>0&&rect.height()>0&&rect.left>=0&&rect.top>=0;}
+        boolean visibleBox(){return visible&&rect.width()>0&&rect.height()>0&&rect.left>=0&&rect.top>=0;}
+        boolean shown(){return enabled&&visibleBox();}
         boolean onScreen(int screenWidth,int screenHeight){
             return shown()&&rect.centerX()>2&&rect.centerX()<screenWidth-2&&rect.centerY()>2&&rect.centerY()<screenHeight-2;
         }
@@ -24,14 +26,20 @@ final class Ui {
         return service.onMain(()->{
             AccessibilityNodeInfo root=targetRoot(service);
             if(root==null)return null;
-            root.refresh();Ui ui=new Ui();ui.copy(root,null,0);root.recycle();return ui;
+            try{
+                if(!root.refresh())return null;
+                Ui ui=new Ui();ui.copy(root,null,0);return ui;
+            }finally{root.recycle();}
         });
     }
     static Ui readAnyActive(TaskService service)throws Exception{
         return service.onMain(()->{
             AccessibilityNodeInfo root=service.getRootInActiveWindow();
             if(root==null)return null;
-            root.refresh();Ui ui=new Ui();ui.copy(root,null,0);root.recycle();return ui;
+            try{
+                if(!root.refresh())return null;
+                Ui ui=new Ui();ui.copy(root,null,0);return ui;
+            }finally{root.recycle();}
         });
     }
     static String activePackage(TaskService service)throws Exception{
@@ -58,12 +66,12 @@ final class Ui {
     }
     void copy(AccessibilityNodeInfo info,Node parent,int depth){
         if(depth>65||nodes.size()>5000)return;
-        Node n=new Node();n.text=value(info.getText());n.desc=value(info.getContentDescription());
+        Node n=new Node();n.windowId=info.getWindowId();n.text=value(info.getText());n.desc=value(info.getContentDescription());
         n.cls=value(info.getClassName());n.id=info.getViewIdResourceName();n.parent=parent;
         n.focused=info.isFocused();n.hint=info.isShowingHintText();n.password=info.isPassword();
         n.enabled=info.isEnabled();n.clickable=info.isClickable();n.visible=info.isVisibleToUser();info.getBoundsInScreen(n.rect);
         nodes.add(n);if(parent!=null)parent.children.add(n);
-        for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo child=info.getChild(i);if(child!=null){copy(child,n,depth+1);child.recycle();}}
+        for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo child=info.getChild(i);if(child!=null){try{copy(child,n,depth+1);}finally{child.recycle();}}}
     }
     boolean has(String text){
         String key=Rules.normalized(text);
@@ -82,6 +90,23 @@ final class Ui {
     /** Stable page fingerprint for scroll-bottom detection, ignoring live countdown timers. */
     String stableDescribe(){
         return describe().replaceAll("\\d{1,2}:\\d{2}:\\d{2}","<T>");
+    }
+    // WebView often retains a fixed header while task rows move below it.
+    private static final java.util.regex.Pattern COUNTDOWN=java.util.regex.Pattern.compile("\\d{1,2}:\\d{2}:\\d{2}");
+    String scrollFingerprint(){
+        StringBuilder rows=new StringBuilder();
+        int top=Integer.MAX_VALUE,bottom=0;
+        for(Node n:nodes){
+            if(!n.visibleBox())continue;
+            top=Math.min(top,n.rect.top);bottom=Math.max(bottom,n.rect.bottom);
+            for(String label:new String[]{n.text,n.desc}){
+                String t=COUNTDOWN.matcher(Rules.normalized(label)).replaceAll("<T>");
+                if(t.isEmpty())continue;
+                String key=t.length()<=60?t:(t.substring(0,48)+"#"+Integer.toHexString(t.hashCode()));
+                rows.append('|').append(t.length()).append(':').append(key).append('@').append(n.rect.top/24);
+            }
+        }
+        return top/12+"-"+bottom/12+rows;
     }
     boolean contains(String text){
         String key=Rules.normalized(text);
@@ -126,13 +151,20 @@ final class Ui {
         }
         return best;
     }
+    static boolean promotional(Node n){
+        String label=Rules.normalized(texts(n));
+        for(String word:new String[]{"去看看","查看详情","立即参与","去参与","立即参加","立即领取","立即开通",
+                "开通会员","去了解","去体验","立即下载","广告","立即购买","立即更新","去使用"})
+            if(label.contains(word))return true;
+        return false;
+    }
     Node findTemplateSendButton(int screenWidth,int screenHeight){
         Node best=null;
         int minLeft=(int)(screenWidth*0.65f);
         int minTop=(int)(screenHeight*0.75f);
         for(Node n:nodes){
             if(!n.shown()||!n.clickable)continue;
-            if(!"android.widget.Button".equals(n.cls))continue;
+            if(!"android.widget.Button".equals(n.cls)||promotional(n)||!n.onScreen(screenWidth,screenHeight))continue;
             if(n.rect.left>=minLeft&&n.rect.top>=minTop){
                 if(best==null||n.rect.bottom>best.rect.bottom||(n.rect.bottom==best.rect.bottom&&n.rect.right>best.rect.right)){
                     best=n;
@@ -217,7 +249,7 @@ final class Ui {
         boolean checkBounds=screenWidth>0&&screenHeight>0;
         Node best=null;
         for(Node n:uniq.values()){
-            if(n.rect.top>=funY || Math.abs(n.rect.centerY()-dailyY)>=maxDist)continue;
+            if(promotional(n)||n.rect.top>=funY || Math.abs(n.rect.centerY()-dailyY)>=maxDist)continue;
             // Only the unbounded overload may return a scroll hint or progress marker.
             if(checkBounds && (!n.onScreen(screenWidth,screenHeight)
                     || n.rect.top<screenHeight*.08f || n.rect.bottom>screenHeight*.94f))continue;
@@ -241,18 +273,21 @@ final class Ui {
         return !welfare() && !mallPage() && chatReady()?composer():null;
     }
     boolean dailyCompleted(){
-        int dailyY=-1,funY=Integer.MAX_VALUE;
+        int dailyY=Integer.MAX_VALUE;
         for(Node n:nodes){
-            if(!n.shown())continue;
-            String t=Rules.normalized(n.text+" "+n.desc);
-            if((t.contains("每日问元宝")||t.contains("签到提醒")||t.contains("距本轮结束还有"))&&(dailyY<0||n.rect.top<dailyY))dailyY=n.rect.top;
-            if((t.contains("趣问元宝")||t.contains("点击查看趣味内容")||t.contains("做同款模版")||t.contains("试试大家都在玩的模版"))&&n.rect.top<funY)funY=n.rect.top;
+            if(n.visibleBox()&&"daily".equals(sectionId(Rules.normalized(n.text+" "+n.desc))))
+                dailyY=Math.min(dailyY,n.rect.top);
+        }
+        if(dailyY==Integer.MAX_VALUE)return false;
+        Node next=null;
+        for(Node n:nodes){
+            if(!n.visibleBox()||n.rect.top<dailyY||(next!=null&&n.rect.top>=next.rect.top))continue;
+            if(otherSection(n,"daily"))next=n;
         }
         for(Node n:nodes){
-            if(!n.shown())continue;
-            if(Rules.normalized(n.text).equals("今日已完成")||Rules.normalized(n.desc).equals("今日已完成")){
-                if(dailyY<0||n.rect.top<funY)return true;
-            }
+            if(!n.visibleBox()||n.rect.top<dailyY-80)continue;
+            if(next!=null&&(n.rect.top>=next.rect.top||sameRow(n,next)))continue;
+            if(Rules.normalized(n.text).equals("今日已完成")||Rules.normalized(n.desc).equals("今日已完成"))return true;
         }
         return false;
     }
@@ -291,7 +326,7 @@ final class Ui {
         if(previous==null)return null;
         Node best=null;long bestDist=Long.MAX_VALUE;
         for(Node n:nodes){
-            if(!n.shown()||!n.cls.equals(previous.cls))continue;
+            if(!n.shown()||n.windowId!=previous.windowId||!n.cls.equals(previous.cls))continue;
             if(!n.text.equals(previous.text)||!n.desc.equals(previous.desc))continue;
             if(previous.id!=null&&!previous.id.equals(n.id))continue;
             if(n.rect.equals(previous.rect))return n;
@@ -300,7 +335,8 @@ final class Ui {
             long dist=dx*dx+dy*dy;
             if(dist<bestDist){best=n;bestDist=dist;}
         }
-        return best;
+        long limit=Math.max(96,Math.min(240,previous.rect.height()*2));
+        return bestDist<=limit*limit?best:null;
     }
     boolean sampleReady(){
         StringBuilder labels=new StringBuilder();
@@ -309,16 +345,11 @@ final class Ui {
     }
     boolean welfare(){
         if(drawerOpen()||mallPage()||orderDetailPage())return false;
-        return contains("当日凌晨0点更新任务")
-            ||contains("每日问元宝")
-            ||contains("做同款模版得积分")
-            ||contains("试试大家都在玩的模版")
-            ||contains("趣问元宝")
-            ||contains("点击查看趣味内容")
-            ||contains("使用写作能力生成结果")
-            ||contains("拍摄题目生成结果")
-            ||contains("使用P图能力生成结果")
-            ||(has("兑换商城")&&has("奖品记录")&&contains("规则"));
+        return welfareTasks()||(has("兑换商城")&&has("奖品记录")&&contains("规则"));
+    }
+    private boolean welfareTasks(){
+        return containsAny("当日凌晨0点更新任务","每日问元宝","做同款模版得积分","试试大家都在玩的模版",
+                "趣问元宝","点击查看趣味内容","使用写作能力生成结果","拍摄题目生成结果","使用P图能力生成结果");
     }
     // The daily sign-in card can be visible while the wallet is still above the viewport.
     Node mallEntry(int height){
@@ -336,43 +367,45 @@ final class Ui {
         return contains("每日问元宝")||contains("签到提醒");
     }
     boolean camera(){return contains("案例演示")||contains("请平行于纸面拍摄")||contains("点击照亮")||sampleReady();}
+    private boolean rewardMessage(){
+        return containsAny("恭喜获得","恭喜完成","签到成功","领取成功","开心收下")||has("任务完成");
+    }
     boolean hasRewardPopupText(){
-        if(camera()||welfare()||mallPage()||has("去使用")||has("立即兑换"))return false;
-        for(Node n:nodes){
-            if(!n.shown())continue;
-            String t=Rules.normalized(n.text);
-            if(t.matches(".*\\d+积分.*")||t.contains("恭喜获得")||t.contains("恭喜完成")||t.contains("领取成功")||t.contains("签到成功")){
-                return true;
-            }
+        return !camera()&&!welfare()&&!mallPage()&&!has("去使用")&&!has("立即兑换")&&rewardMessage();
+    }
+    static boolean safeCloseTarget(Node n,int width,int height){
+        if(!n.onScreen(width,height)||promotional(n))return false;
+        long limit=(long)width*height/4,area=(long)n.rect.width()*n.rect.height();
+        if(area>limit)return false;
+        if(n.clickable)return true;
+        int depth=0;
+        for(Node p=n.parent;p!=null;p=p.parent){
+            depth++;
+            if(!p.clickable)continue;
+            return depth<=2&&p.shown()&&!promotional(p)&&
+                    (long)p.rect.width()*p.rect.height()<=Math.min(limit,4*area);
         }
-        return false;
+        // Flat WebView snapshots can expose just the label and no clickable parent.
+        return true;
     }
     Node findRewardCloseButton(){
         if(camera()||has("去使用")||has("立即兑换"))return null;
-        if((contains("新版本")&&contains("立即更新"))||contains("新功能")||contains("青少年模式")||contains("未成年人模式")||contains("无水印保存功能")||contains("产物挪到这里")){
-            for(String label:new String[]{"暂不更新","以后再说","下次再说","我知道了","知道了","跳过","关闭","取消","close"}){
-                Node btn=either(label);
-                if(btn!=null)return btn;
+        boolean guide=(contains("新版本")&&contains("立即更新"))||
+                containsAny("新功能","青少年模式","未成年人模式","无水印保存功能","产物挪到这里");
+        if(!guide&&!rewardMessage())return null;
+        String[] labels=guide
+            ?new String[]{"暂不更新","以后再说","下次再说","我知道了","知道了","跳过","关闭","取消","close"}
+            :new String[]{"close","关闭","开心收下","我知道了","知道了","收下"};
+        for(String label:labels){
+            for(boolean desc:new boolean[]{false,true}){
+                for(Node n:findAll(label,desc))if(!promotional(n))return n;
             }
-        }
-        boolean inWelfareOrMall=welfare()||mallPage();
-        boolean hasRewardText=false;
-        for(Node n:nodes){
-            if(!n.shown())continue;
-            String t=Rules.normalized(n.text);
-            if(t.contains("恭喜获得")||t.contains("恭喜完成")||t.contains("签到成功")||t.contains("领取成功")||t.contains("开心收下")){
-                hasRewardText=true;break;
-            }
-            if(!inWelfareOrMall&&(t.matches(".*\\d+积分.*")||t.contains("任务完成"))){
-                hasRewardText=true;break;
-            }
-        }
-        if(!hasRewardText)return null;
-        for(String label:new String[]{"close","关闭","开心收下","我知道了","知道了","收下"}){
-            Node btn=either(label);
-            if(btn!=null)return btn;
         }
         return null;
+    }
+    boolean hasAnyTaskMarker(){
+        for(String id:Rules.IDS)if(hasTaskMarker(id))return true;
+        return false;
     }
     boolean hasTaskMarker(String id){
         return containsAny(Rules.markersFor(id));
@@ -391,6 +424,7 @@ final class Ui {
         if(!n.text.isEmpty())b.append(n.text);
         if(!n.desc.isEmpty()&&!n.desc.equals(n.text)){if(b.length()>0)b.append(' ');b.append(n.desc);}
         for(Node c:n.children){
+            if(!c.visible)continue;
             String ct=texts(c);
             if(!ct.isEmpty()){if(b.length()>0)b.append(' ');b.append(ct);}
         }
@@ -421,14 +455,7 @@ final class Ui {
                 String block=texts(p);
                 if(Rules.isSingleSectionClaimed(block))return true;
             }
-            // Also check same horizontal row as the section heading (e.g. "趣问元宝得积分   已领取")
-            for(Node sib:nodes){
-                if(!sib.shown()||sib==n)continue;
-                String st=Rules.normalized(sib.text.isEmpty()?sib.desc:sib.text);
-                if((st.equals("已领取")||st.equals("今日已完成"))&&Math.abs(sib.rect.centerY()-n.rect.centerY())<Math.max(70,n.rect.height()*2)){
-                    return true;
-                }
-            }
+            if(nearby(n,true)!=null)return true;
         }
         return false;
     }
@@ -442,12 +469,73 @@ final class Ui {
         if(values.isEmpty())return null;
         return values.get(0);
     }
+    // Only use a single task as an anchor. Merged WebView summaries are not rows.
+    private static String sectionId(String normalized){
+        String id=null;
+        for(String candidate:Rules.IDS){
+            for(String marker:Rules.markersFor(candidate)){
+                if(!normalized.contains(marker))continue;
+                if(id!=null)return null;
+                id=candidate;break;
+            }
+        }
+        return id;
+    }
+
+    private static boolean otherSection(Node n,String id){
+        String label=Rules.normalized(n.text+" "+n.desc);
+        return Rules.countTaskSections(label)>0&&!id.equals(sectionId(label));
+    }
+    private static boolean sameRow(Node a,Node b){
+        int h=Math.min(a.rect.height(),b.rect.height());
+        if(h<=0)return false;
+        int overlap=Math.min(a.rect.bottom,b.rect.bottom)-Math.max(a.rect.top,b.rect.top);
+        return overlap>0&&overlap*2>=h;
+    }
+    private int[] nearby(Node anchor,boolean badge){
+        String id=sectionId(Rules.normalized(anchor.text+" "+anchor.desc));
+        if(id==null)return null;
+        int start=anchor.rect.top;
+        int end=start+Math.max(180,Math.min(560,anchor.rect.height()*5));
+        List<Node> boundaries=new ArrayList<>();
+        for(Node n:nodes){
+            if(!n.visibleBox()||n==anchor||n.rect.top>end+n.rect.height()/2)continue;
+            if(!otherSection(n,id))continue;
+            if(sameRow(n,anchor))return null;
+            if(n.rect.top<start)continue;
+            boundaries.add(n);
+            end=Math.min(end,n.rect.top);
+        }
+        int[] found=null;
+        for(Node n:nodes){
+            if(!n.shown()||n==anchor||n.rect.top>=end||(n.rect.top<start&&!sameRow(n,anchor)))continue;
+            boolean nextRow=false;
+            for(Node boundary:boundaries)if(sameRow(n,boundary)){nextRow=true;break;}
+            if(nextRow)continue;
+            String t=Rules.normalized(n.text+" "+n.desc);
+            if(Rules.countTaskSections(t)>0)continue;
+            if(badge){
+                if(Rules.isSingleSectionClaimed(t))return new int[]{1,1};
+            }else{
+                int[] p=Rules.progressOrNull(n.text+" "+n.desc);
+                if(p==null)continue;
+                if(found!=null&&(found[0]!=p[0]||found[1]!=p[1]))return null;
+                found=p;
+            }
+        }
+        return found;
+    }
+
     List<int[]> counterValues(String key){
         List<int[]> values=new ArrayList<>();
         for(Node n:nodes)if(n.shown()&&(Rules.normalized(n.text).contains(key)||Rules.normalized(n.desc).contains(key))){
-            Node p=n;for(int level=0;p!=null&&level<6;level++,p=p.parent){
+            Node p=n;
+            for(int level=0;p!=null&&level<6;level++,p=p.parent){
                 try{values.add(Rules.taskProgress(texts(p)));break;}catch(IllegalStateException ignored){}
             }
+            if(!values.isEmpty())return values;
+            int[] nearby=nearby(n,false);
+            if(nearby!=null){values.add(nearby);return values;}
         }
         return values;
     }
@@ -459,8 +547,9 @@ final class Ui {
     }
     boolean mallPage(){
         if(drawerOpen()||orderDetailPage())return false;
-        if(has("兑换商城")&&(contains("全部商品")||contains("我的积分")||contains("回到顶部")||contains("音频权益")||contains("社交权益")||contains("每天限兑换")||contains("限兑换")))return true;
-        return contains("我的积分")||contains("回到顶部")||contains("每天限兑换")||contains("每14天限兑换")||contains("每30天限兑换");
+        if(containsAny("全部商品","音频权益","社交权益","每天限兑换","每14天限兑换","每30天限兑换"))return true;
+        if(welfareTasks())return false;
+        return contains("我的积分")||contains("回到顶部")||(has("兑换商城")&&contains("限兑换"));
     }
     boolean orderDetailPage(){
         return contains("订单详情")||contains("商品金额")||has("立即使用")||has("待使用")||has("已使用");
@@ -477,6 +566,10 @@ final class Ui {
     boolean orderUsed(){
         return has("已使用")&&!has("待使用")&&!has("立即使用");
     }
+    private static boolean rewardContext(String text){
+        return text.contains("奖励")||text.contains("得积分")||text.contains("领取")||
+                text.contains("恭喜")||text.contains("可获得")||Rules.countTaskSections(text)>0;
+    }
     int readPoints(int screenHeight){
         int maxTop=(int)(screenHeight*0.30f);
         // 1. Prefer explicit "我的积分: NNNNN" text in sticky top bar.
@@ -486,77 +579,218 @@ final class Ui {
             if(t.contains("我的积分")){
                 int v=Rules.parsePoints(t);
                 if(v>=0)return v;
-                if(n.parent!=null){
-                    int pv=Rules.parsePoints(texts(n.parent));
-                    if(pv>=0)return pv;
-                }
             }
         }
         // 2. Fallback: standalone points integer near top bar only when header context is visible.
-        if(!(atWelfareTop()||(has("兑换商城")&&has("奖品记录"))||(mallPage()&&(contains("全部商品")||contains("我的积分")))))return -1;
-        int best=-1;
-        int bestTop=Integer.MAX_VALUE;
+        boolean header=(has("兑换商城")&&has("奖品记录"))||(mallPage()&&(contains("全部商品")||contains("我的积分")));
+        int best=-1,bestScore=Integer.MAX_VALUE;
         for(Node n:nodes){
-            if(!n.shown()||n.rect.top>maxTop||n.rect.top<Math.round(screenHeight*0.04f))continue;
-            String raw=Rules.normalized(n.text.isEmpty()?n.desc:n.text);
-            if(raw.matches("\\d{3,8}")){
-                int v=Rules.parsePoints(raw);
-                if(v>=0&&n.rect.top<bestTop){best=v;bestTop=n.rect.top;}
+            if(!n.shown()||n.rect.top>maxTop)continue;
+            String raw=Rules.normalized(n.text.isEmpty()?n.desc:n.text).replace(",","").replace("，","");
+            if(!raw.matches("\\d{1,8}")||rewardContext(n.desc))continue;
+            int walletGap=Integer.MAX_VALUE,rewardGap=Integer.MAX_VALUE;
+            for(Node label:nodes){
+                if(label==n||!label.visibleBox())continue;
+                int gap=Math.abs(label.rect.centerY()-n.rect.centerY());
+                if(gap>Math.max(64,n.rect.height()*2))continue;
+                String t=Rules.normalized(label.text),d=Rules.normalized(label.desc);
+                if(t.equals("我的积分")||d.equals("我的积分"))walletGap=Math.min(walletGap,gap);
+                if(rewardContext(t+d))rewardGap=Math.min(rewardGap,gap);
             }
+            boolean walletRow=walletGap<n.rect.height()/2;
+            if(rewardGap!=Integer.MAX_VALUE&&(!walletRow||rewardGap<=walletGap))continue;
+            if(!walletRow&&(!header||raw.length()<3||n.rect.top<Math.round(screenHeight*.04f)))continue;
+            int score=walletRow?walletGap:screenHeight+n.rect.top;
+            if(score<bestScore){best=Rules.parsePoints(raw);bestScore=score;}
         }
         return best;
     }
+    static boolean productLabel(String value,String name){
+        String text=Rules.normalized(value),key=Rules.normalized(name);
+        if(key.isEmpty())return false;
+        if(text.equals(key))return true;
+        int at=text.indexOf(key);
+        if(at<0||MallCatalog.findByName(text)!=null)return false;
+        int end=at+key.length();
+        return (at==0||!Character.isDigit(text.charAt(at-1)))&&
+                (end==text.length()||!Character.isDigit(text.charAt(end)));
+    }
+
+    private static boolean otherProduct(String text,String key){
+        text=Rules.normalized(text);
+        for(MallCatalog.Item item:MallCatalog.ITEMS){
+            if(item.name.equals(key))continue;
+            // A price may immediately follow a different product name in a merged WebView label.
+            for(int at=text.indexOf(item.name);at>=0;at=text.indexOf(item.name,at+1)){
+                if(at==0||!Character.isDigit(text.charAt(at-1)))return true;
+            }
+        }
+        return false;
+    }
+
     MallCardMatch findMallCard(String itemName,int screenWidth,int screenHeight){
         MallCardMatch res=new MallCardMatch();
         String key=Rules.normalized(itemName);
-        if(key.isEmpty())return res;
         Node title=null;
-        boolean titleExact=false;
-        long titleArea=Long.MAX_VALUE;
+        boolean exactTitle=false;
+        long area=Long.MAX_VALUE;
         for(Node n:nodes){
-            if(!n.shown())continue;
-            String nt=Rules.normalized(n.text);
-            String nd=Rules.normalized(n.desc);
-            boolean exact=nt.equals(key)||nd.equals(key);
-            boolean match=exact||nt.contains(key)||nd.contains(key);
-            if(!match)continue;
-            long area=(long)n.rect.width()*n.rect.height();
-            // Prefer exact leaf text node with smallest bounding box (avoids picking outer WebView card container).
-            if(title==null||(exact&&!titleExact)||(exact==titleExact&&area<titleArea)){
-                title=n;titleExact=exact;titleArea=area;
+            if(!n.onScreen(screenWidth,screenHeight))continue;
+            String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+            boolean exact=t.equals(key)||d.equals(key);
+            if(!productLabel(t,key)&&!productLabel(d,key))continue;
+            if(otherProduct(t,key)||otherProduct(d,key))continue;
+            long size=(long)n.rect.width()*n.rect.height();
+            if(title==null||(exact&&!exactTitle)||(exact==exactTitle&&size<area)){
+                title=n;exactTitle=exact;area=size;
             }
         }
         if(title==null)return res;
         res.found=true;
-        int maxDx=(int)(screenWidth*0.28f);
-        int maxDy=(int)(screenHeight*0.32f);
-        int safeTop=(int)(screenHeight*0.18f);
-        int safeBottom=(int)(screenHeight*0.90f);
-        Node bestBtn=null;
-        int bestDy=Integer.MAX_VALUE;
+        Node card=title;
+        while(card.parent!=null&&card.parent.rect.height()<=screenHeight*.38f&&
+                card.parent.rect.width()<=screenWidth*.75f&&!otherProduct(texts(card.parent),key))card=card.parent;
+        int best=Integer.MAX_VALUE;
         for(Node n:nodes){
-            if(!n.shown()||n==title)continue;
-            // Must be strictly inside the on-screen clickable viewport (excludes off-screen WebView nodes & sticky top bar).
-            if(n.rect.top<safeTop||n.rect.bottom>safeBottom)continue;
+            if(n==title||!n.onScreen(screenWidth,screenHeight)||promotional(n)||
+                    n.rect.top<screenHeight*.18f||n.rect.bottom>screenHeight*.90f)continue;
             String label=Rules.normalized(n.text.isEmpty()?n.desc:n.text);
             if(!label.equals("兑换")&&!Rules.isRedeemUnavailable(label))continue;
-            boolean insideCard=inside(n,title);
-            if(!insideCard){
-                if(n.rect.centerY()<title.rect.top)continue;
-                int dy=n.rect.centerY()-title.rect.centerY();
-                if(dy<0||dy>maxDy)continue;
-                if(Math.abs(n.rect.centerX()-title.rect.centerX())>maxDx)continue;
+            int dy=n.rect.centerY()-title.rect.centerY(),dx=Math.abs(n.rect.centerX()-title.rect.centerX());
+            boolean same=inside(n,card);
+            if(!same){
+                if(dy<0||dy>screenHeight*.20f||dx>screenWidth*.22f)continue;
+                boolean crossed=false;
+                for(Node between:nodes){
+                    if(!between.shown()||between==title||between.rect.top<title.rect.top||between.rect.top>n.rect.top)continue;
+                    if(Math.abs(between.rect.centerX()-n.rect.centerX())<screenWidth*.22f&&
+                            otherProduct(between.text+" "+between.desc,key)){crossed=true;break;}
+                }
+                if(crossed)continue;
             }
-            int dy=Math.abs(n.rect.centerY()-title.rect.centerY());
-            if(dy<bestDy||(dy==bestDy&&n.clickable)){
-                bestDy=dy;
-                bestBtn=n;
-                res.actionText=label;
+            int score=Math.abs(dy)+dx+(same?0:screenHeight);
+            if(score<best||(score==best&&n.clickable)){
+                best=score;res.actionText=label;res.actionNode=n;
             }
         }
-        res.actionNode=bestBtn;
         return res;
     }
+
+    private boolean hasMallChrome(Node container){
+        for(Node n:nodes){
+            if(!n.visible||!inside(n,container))continue;
+            String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+            if("兑换".equals(t)||"兑换".equals(d)||t.contains("全部商品")||d.contains("全部商品"))return true;
+        }
+        return false;
+    }
+
+    // WebView may split the price and title into sibling containers inside an HTML
+    // confirmation drawer overlaying the mall list. Isolate the drawer subtree when
+    // present; otherwise inspect the entire frame and reject mixed mall/drawer trees.
+    boolean safeRedeem(Node confirm,MallCatalog.Item item,int balance){
+        if(confirm==null||!confirm.shown()||!nodes.contains(confirm)||promotional(confirm)||
+                balance<item.cost)return false;
+        Node scope=confirm;
+        while(scope.parent!=null&&!hasMallChrome(scope.parent))scope=scope.parent;
+        boolean scopedDrawer=scope!=confirm;
+        boolean found=false,priced=false;
+        StringBuilder labels=new StringBuilder();
+        Node previous=null;
+        String last="";
+        for(Node n:nodes){
+            // A disabled price or title is still visible evidence.
+            if(!n.visible)continue;
+            String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+            boolean action="立即兑换".equals(t)||"立即兑换".equals(d);
+            if(action&&n!=confirm)return false;
+            if(scopedDrawer){
+                if(!inside(n,scope))continue;
+            }else if(confirm.parent==null?n.parent!=null:!inside(n,scope))return false;
+            if(n.windowId!=confirm.windowId||"兑换".equals(t)||"兑换".equals(d)||
+                    t.contains("全部商品")||d.contains("全部商品")||
+                    (!scopedDrawer&&(t.contains("我的积分")||d.contains("我的积分")))||
+                    t.contains("积分不足")||d.contains("积分不足")||
+                    t.contains("已达上限")||d.contains("已达上限")||
+                    t.contains("已兑完")||d.contains("已兑完"))return false;
+            if(otherProduct(n.text,item.name)||otherProduct(n.desc,item.name))return false;
+            if(productLabel(t,item.name)||productLabel(d,item.name))found=true;
+            // Keep a thousands separator attached across adjacent price fragments and reject ambiguous split digits.
+            for(String part:new String[]{t,d.equals(t)?"":d}){
+                if(part.isEmpty())continue;
+                String s=part.replace('，',',');
+                if(s.equals(","))return false;
+                boolean tail=last.matches(".*\\d,$"),head=s.matches(",\\d.*");
+                if(tail||head){
+                    if(previous==null||previous==n||previous.parent!=n.parent||
+                            (!sameRow(previous,n)&&previous.parent==null)||
+                            !last.matches(".*\\d,?")||tail==head||
+                            !s.matches(",?\\d{3}(?:\\D.*)?"))return false;
+                }else{
+                    if(previous!=null&&previous!=n&&previous.parent==n.parent&&
+                            last.matches(".*\\d$")&&s.matches("\\d.*"))return false;
+                    labels.append(' ');
+                }
+                labels.append(s);
+                last=s;previous=n;
+            }
+        }
+        if(!found||last.matches(".*\\d,$"))return false;
+        String block=labels.toString().replace(",","");
+        java.util.regex.Matcher prices=java.util.regex.Pattern.compile(
+                "(\\d+(?:\\.\\d+)?)\\s*(万?)\\s*积分|(?:所需积分|消耗积分|兑换积分|积分价格|积分价|价格)\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(万?)").matcher(block);
+        while(prices.find()){
+            if(prices.group(1)!=null){
+                String before=block.substring(Math.max(0,prices.start()-6),prices.start());
+                if(before.endsWith("优惠")||before.endsWith("立减")||before.endsWith("减免")||
+                        before.endsWith("返还")||before.endsWith("立省")||before.endsWith("省")||
+                        before.endsWith("我的积分")||before.endsWith("我的积分:")||before.endsWith("我的积分："))continue;
+            }
+            int group=prices.group(1)==null?3:1;
+            double cost=Double.parseDouble(prices.group(group))*(prices.group(group+1).isEmpty()?1:10000);
+            if(cost<=0||cost>item.cost||cost>balance)return false;
+            priced=true;
+        }
+        return priced;
+    }
+    Node authButton(String expectedNick){
+        String nick=Rules.normalized(expectedNick);
+        if(nick.isEmpty()||nick.contains("申请使用")||nick.contains("申请获得")||
+                nick.matches("允许|同意|拒绝|取消|头像|昵称|头像和昵称|授权登录|授权登陆|返回|当前账号|微信登录|QQ登录|元宝|腾讯元宝")||
+                !contains("元宝")||containsAny("切换账号","切换帐号","其他账号","其他帐号","选择账号","选择帐号")||
+                !containsAny("申请使用","申请获得","授权登录","授权登陆","授权以下","申请访问"))return null;
+        Node found=null;
+        boolean identified=false;
+        for(Node n:nodes){
+            if(!n.visible)continue;
+            // An unrecognised label may be another account in a picker. Defer to the user.
+            for(String value:new String[]{n.text,n.desc}){
+                String t=Rules.normalized(value);
+                if(t.isEmpty())continue;
+                if(t.contains("申请使用")||t.contains("申请获得")){
+                    String request=t.replaceFirst("^.*?申请(?:使用|获得)","");
+                    if(!request.isEmpty()&&!request.matches("头像|昵称|头像和昵称")&&
+                            !request.replaceFirst("的(?:头像|昵称|头像和昵称)$","").equals(nick))return null;
+                }
+                if(t.equals(nick)||t.equals("当前账号："+nick)||t.equals("当前账号:"+nick)){
+                    if(!n.visibleBox()||n.clickable||"android.widget.Button".equals(n.cls))return null;
+                    identified=true;
+                    continue;
+                }
+                if(t.contains("当前账号")||t.contains("当前帐号"))return null;
+                if(!t.matches("(腾讯)?元宝(申请使用|申请获得|申请访问|授权登录|授权登陆|授权以下).*|"+
+                        "(腾讯)?元宝|申请使用|申请获得|申请访问|授权以下|授权登录|授权登陆|同意|允许|取消|拒绝|返回|头像|微信登录|QQ登录"))return null;
+            }
+            if(!n.shown()||!n.clickable||promotional(n))continue;
+            for(String label:new String[]{"同意","允许","授权登录"}){
+                if(!label.equals(Rules.normalized(n.text))&&!label.equals(Rules.normalized(n.desc)))continue;
+                if(found!=null&&found!=n)return null;
+                found=n;
+            }
+        }
+        return identified?found:null;
+    }
+
     boolean loginPage(){
         boolean hasAuthBtn=either("微信登录")!=null||either("QQ登录")!=null||either("手机登录")!=null||either("扫码登录")!=null;
         return hasAuthBtn&&(contains("服务协议")||contains("隐私政策")||contains("登录后创建全新对话")||either("扫码登录")!=null||either("手机登录")!=null);
@@ -601,29 +835,30 @@ final class Ui {
         return "";
     }
     String detectProviderInAccountSettings(){
-        Node wxLabel=find("微信",false);
-        if(wxLabel==null)wxLabel=find("微信",true);
-        if(wxLabel!=null){
-            String right=rightRowValue(wxLabel);
-            if(!right.isEmpty()&&!right.contains("去绑定")&&!right.contains("未绑定"))return Accounts.WX;
-            if(rowContainerBound(wxLabel,"微信"))return Accounts.WX;
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            String t=n.text+" "+n.desc;
+            if(t.contains("微信")&&t.contains("QQ"))return "";
         }
-        Node qqLabel=find("QQ",false);
-        if(qqLabel==null)qqLabel=find("QQ",true);
-        if(qqLabel!=null){
-            String right=rightRowValue(qqLabel);
-            if(!right.isEmpty()&&!right.contains("去绑定")&&!right.contains("未绑定"))return Accounts.QQ;
-            if(rowContainerBound(qqLabel,"QQ"))return Accounts.QQ;
+        boolean wx=providerBound("微信"),qq=providerBound("QQ");
+        if(wx==qq)return "";
+        return wx?Accounts.WX:Accounts.QQ;
+    }
+    private boolean providerBound(String provider){
+        Node label=either(provider);
+        if(label!=null){
+            String right=rightRowValue(label);
+            if(!right.isEmpty())return !right.contains("去绑定")&&!right.contains("未绑定");
+            if(rowContainerBound(label,provider))return true;
         }
         // Fallback: scan any merged row node like "微信 见光" or "QQ 锖"
         for(Node n:nodes){
             if(!n.shown())continue;
-            String t=Rules.normalized(n.text+" "+n.desc);
+            String t=Rules.normalized(n.text.equals(n.desc)?n.text:n.text+" "+n.desc);
             if(t.isEmpty()||t.contains("去绑定")||t.contains("未绑定")||t.contains("QQ音乐")||t.contains("QQ浏览器")||t.contains("授权"))continue;
-            if(t.startsWith("微信")&&t.length()>2&&t.length()<30)return Accounts.WX;
-            if(t.startsWith("QQ")&&t.length()>2&&t.length()<30)return Accounts.QQ;
+            if(t.startsWith(provider)&&t.length()>provider.length()&&t.length()<30)return true;
         }
-        return "";
+        return false;
     }
     private boolean rowContainerBound(Node label,String key){
         Node p=label.parent;
@@ -887,22 +1122,24 @@ final class Ui {
     }
 
     Node findChatSendButton(int screenWidth,int screenHeight){
-        for(String label:new String[]{"发送消息","发送"}){
-            Node n=find(label,true);
-            if(n!=null)return n;
-            n=find(label,false);
-            if(n!=null)return n;
-        }
-        int minTop=(int)(screenHeight*0.42f);
-        for(Node n:nodes){
-            if(!n.shown()||!n.clickable||n.rect.top<minTop)continue;
-            String combined=Rules.normalized(n.text+" "+n.desc);
-            if(combined.contains("发送")&&!combined.contains("已发送")&&!combined.contains("重新发送")){
-                return n;
-            }
-        }
         Node editor=composer();
-        if(editor==null||screenWidth<=0)return null;
+        Node labeled=null;
+        int bestGap=Integer.MAX_VALUE;
+        for(Node n:nodes){
+            if(n==editor||!n.onScreen(screenWidth,screenHeight)||promotional(n))continue;
+            String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+            boolean exact=t.equals("发送消息")||t.equals("发送")||d.equals("发送消息")||d.equals("发送");
+            if(!exact&&(!n.clickable||!(t+d).contains("发送")||(t+d).contains("已发送")||(t+d).contains("重新发送")))continue;
+            if(editor==null){
+                if(exact&&n.clickable)return n;
+                continue;
+            }
+            if(n.rect.top>=editor.rect.bottom||n.rect.bottom<=editor.rect.top||
+                    n.rect.centerX()<=editor.rect.centerX())continue;
+            int gap=Math.abs(n.rect.left-editor.rect.right)+(exact?0:screenWidth)+(n.clickable?0:100);
+            if(gap<bestGap){labeled=n;bestGap=gap;}
+        }
+        if(labeled!=null||editor==null||screenWidth<=0)return labeled;
         int tol=Math.max(24,Math.round(screenWidth*0.03f));
         int maxW=Math.round(screenWidth*0.35f);
         int maxH=Math.max(200,Math.round(screenHeight*0.18f));
@@ -984,17 +1221,23 @@ final class Ui {
         for(Node n:nodes)if(n.shown()&&(n.desc.contains("中断模型回复")||n.desc.contains("停止生成")||n.desc.contains("停止回答")))return true;
         return false;
     }
-    static Boolean nativeClick(AccessibilityNodeInfo info,Node target){
+    static Boolean nativeClick(AccessibilityNodeInfo info,Node target,boolean closing){
         Rect r=new Rect();info.getBoundsInScreen(r);
-        if(r.equals(target.rect)&&value(info.getClassName()).equals(target.cls)&&value(info.getText()).equals(target.text)&&value(info.getContentDescription()).equals(target.desc)){
+        if(info.getWindowId()==target.windowId&&r.equals(target.rect)&&value(info.getClassName()).equals(target.cls)&&value(info.getText()).equals(target.text)&&value(info.getContentDescription()).equals(target.desc)){
             AccessibilityNodeInfo p=AccessibilityNodeInfo.obtain(info);
-            try{for(int level=0;p!=null&&level<6;level++){
-                if(p.isClickable())return p.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            try{for(int level=0;p!=null&&level<(closing?3:6);level++){
+                if(closing&&level>0){
+                    Rect parent=new Rect();p.getBoundsInScreen(parent);
+                    if((long)parent.width()*parent.height()>4L*r.width()*r.height())return false;
+                    if(!value(p.getText()).isEmpty()&&!value(p.getText()).equals(target.text))return false;
+                    if(!value(p.getContentDescription()).isEmpty()&&!value(p.getContentDescription()).equals(target.desc))return false;
+                }
+                if(p.isVisibleToUser()&&p.isEnabled()&&p.isClickable())return p.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                 AccessibilityNodeInfo next=p.getParent();p.recycle();p=next;
             }}finally{if(p!=null)p.recycle();}
             return false;
         }
-        for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo c=info.getChild(i);if(c!=null){Boolean result;try{result=nativeClick(c,target);}finally{c.recycle();}if(result!=null)return result;}}
+        for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo c=info.getChild(i);if(c!=null){Boolean result;try{result=nativeClick(c,target,closing);}finally{c.recycle();}if(result!=null)return result;}}
         return null;
     }
 }

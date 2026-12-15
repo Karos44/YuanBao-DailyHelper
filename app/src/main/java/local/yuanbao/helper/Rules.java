@@ -4,7 +4,8 @@ import java.util.Calendar;
 import java.util.regex.*;
 
 public final class Rules {
-    public static String normalized(String s){return s==null?"":s.replaceAll("[\\s\\u00a0\\u200b\\u3000]+","");}
+    private static final Pattern SPACE=Pattern.compile("[\\s\\u00a0\\u200b\\u3000]+");
+    public static String normalized(String s){return s==null?"":SPACE.matcher(s).replaceAll("");}
     public static boolean sampleReady(String labels){String s=normalized(labels);return s.contains("用示例体验")&&s.contains("拍单题");}
     public static long windowScore(long area,boolean active,boolean focused){return area+(area>=10000?(active?2000000000L:focused?1000000000L:0):0);}
     public static boolean cardsBelowHeading(int headingBottom,int screenHeight){return screenHeight>0&&headingBottom>screenHeight*.65;}
@@ -66,7 +67,9 @@ public final class Rules {
     public static int[] progress(String text) {
         Matcher m=Pattern.compile("(\\d+)\\s*/\\s*(\\d+)").matcher(text==null?"":text);
         if(!m.find()) throw new IllegalStateException("无法读取任务进度");
-        int done=Integer.parseInt(m.group(1)),total=Integer.parseInt(m.group(2));
+        int done,total;
+        try{done=Integer.parseInt(m.group(1));total=Integer.parseInt(m.group(2));}
+        catch(NumberFormatException overflow){throw new IllegalStateException("任务进度异常",overflow);}
         if(total<1||total>10||done>total) throw new IllegalStateException("任务进度异常");
         return new int[]{done,total};
     }
@@ -75,22 +78,24 @@ public final class Rules {
         try{return progress(text);}catch(IllegalStateException e){return null;}
     }
 
-    public static int[] taskProgress(String text){
-        int sections=0;
+    public static int countTaskSections(String text){
         String norm=normalized(text);
-        for(String marker:new String[]{"试试大家都在玩的模版","点击查看趣味内容","使用写作能力","使用拍题能力","使用P图能力"})
-            if(norm.contains(marker))sections++;
-        if(sections>1)throw new IllegalStateException("匹配到了多个任务，不能借用其他任务的进度");
+        int count=0;
+        for(String id:IDS){
+            for(String marker:markersFor(id)){
+                if(norm.contains(marker)){count++;break;}
+            }
+        }
+        return count;
+    }
+
+    public static int[] taskProgress(String text){
+        if(countTaskSections(text)>1)throw new IllegalStateException("匹配到了多个任务，不能借用其他任务的进度");
         return progress(text);
     }
 
-    /** True if a single-task block (not spanning multiple task cards) displays "已领取" or "今日已完成". */
     public static boolean isSingleSectionClaimed(String text){
         String norm=normalized(text);
-        if(!norm.contains("已领取")&&!norm.contains("今日已完成"))return false;
-        int sections=0;
-        for(String marker:new String[]{"每日问元宝","试试大家都在玩的模版","做同款模版得积分","点击查看趣味内容","趣问元宝","使用写作能力","拍摄题目生成结果","使用P图能力"})
-            if(norm.contains(marker))sections++;
-        return sections<=2;
+        return (norm.contains("已领取")||norm.contains("今日已完成"))&&countTaskSections(norm)<=1;
     }
 }

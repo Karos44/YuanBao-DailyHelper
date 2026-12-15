@@ -214,6 +214,32 @@ final class State {
         prefs(c).edit().remove("pending_bind_notice").apply();
     }
 
+    static String taskDetail(String raw){
+        String value=raw==null?"":raw.trim();
+        for(String name:Rules.NAMES)if(value.startsWith(name+"："))return value.substring(name.length()+1).trim();
+        return value;
+    }
+    static boolean isTaskCompletedValue(String raw){
+        String v=taskDetail(raw);
+        if(v.startsWith("未完成")||v.startsWith("尚未完成")||v.contains("未完成（"))return false;
+        if(v.equals("已完成")||v.equals("今日已完成"))return true;
+        if(!v.matches("\\d+\\s*/\\s*\\d+"))return false;
+        int[] p=Rules.progressOrNull(v);
+        return p!=null&&p[0]>=p[1];
+    }
+    private static String incompleteDisplay(String value){
+        if(value.startsWith("未完成（")&&value.endsWith("）")){
+            String detail=value.substring(4,value.length()-1);
+            int split=detail.indexOf('（');
+            if(split>0&&Rules.progressOrNull(detail.substring(0,split))!=null)
+                return detail.substring(0,split)+" · 未完成"+detail.substring(split);
+            return value;
+        }
+        if(!value.matches("\\d+\\s*/\\s*\\d+"))return value;
+        int[] p=Rules.progressOrNull(value);
+        return p==null?value:value+" · 还差"+(p[1]-p[0])+"次";
+    }
+
     static boolean isTodayAllCompleted(Context c){
         SharedPreferences sp=prefs(c);
         String acct=Accounts.activeId(c);
@@ -223,11 +249,9 @@ final class State {
             if(!sp.getBoolean("selected_"+id,true))continue;
             String v=taskValue(c,acct,id);
             if("待检查".equals(v))return false;
-            if(v.contains("无此任务"))continue;
+            if(taskDetail(v).startsWith("今日无此任务"))continue;
             active++;
-            if(v.contains("已完成")){done++;continue;}
-            int[] p=Rules.progressOrNull(v);
-            if(p!=null&&p[0]>=p[1])done++;
+            if(isTaskCompletedValue(v))done++;
         }
         return active>0&&done==active;
     }
@@ -246,18 +270,13 @@ final class State {
             String id=Rules.IDS[i];if(!prefs(c).getBoolean("selected_"+id,true))continue;
             String v=taskValue(c,acct,id);
             if("待检查".equals(v))v="今日未检查";
-            v=v.replace(Rules.NAMES[i]+"：","");String display=v;
-            if(v.contains("无此任务")){skipped++;display="今日无此任务（已跳过）";}
+            v=taskDetail(v);
+            String display;
+            if(v.startsWith("今日无此任务")){skipped++;display="今日无此任务（已跳过）";}
             else {
                 active++;
-                if(v.contains("已完成")){complete++;display="已完成";}
-                else {
-                    int[] p=Rules.progressOrNull(v);
-                    if(p!=null){
-                        if(p[0]>=p[1]){complete++;display=p[0]+"/"+p[1]+" · 已完成";}
-                        else display=p[0]+"/"+p[1]+" · 还差"+(p[1]-p[0])+"次";
-                    }
-                }
+                if(isTaskCompletedValue(v)){complete++;display="已完成";}
+                else display=incompleteDisplay(v);
             }
             b.append(Rules.NAMES[i]).append("：").append(display).append('\n');
         }
@@ -269,10 +288,13 @@ final class State {
         return b.toString();
     }
     static void publishReport(Context c,String title,String reason){
+        saveReport(c,title,reason);
+        presentReport(c);
+    }
+    static void saveReport(Context c,String title,String reason){
         String body=(reason.isEmpty()?"":reason+"\n\n")+report(c);
         prefs(c).edit().putString("report_title",title).putString("report_body",body).putBoolean("report_pending",true).apply();
         notify(c,title+"："+reason,false);
-        presentReport(c);
     }
     static void presentReport(Context c){
         if(!prefs(c).getBoolean("report_pending",false)||!unlocked(c))return;

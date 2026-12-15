@@ -70,6 +70,14 @@ public class RulesTest {
         ok(Updater.isNewer("v1.0.0","0.9.9"));
         ok(!Updater.isNewer("v0.9.0","0.9.0"));
         ok(!Updater.isNewer("v0.8.9","0.9.0"));
+        ok(Rules.countTaskSections("试试大家都在玩的模版 做同款 去拍题 拍摄题目生成结果")==2);
+        ok(Rules.countTaskSections("去写作 使用写作能力 去拍题 拍摄题目生成结果 去P图 趣问元宝 做同款 签到提醒")==6);
+        ok(Rules.countTaskSections("去P图 使用P图能力生成结果")==1);
+        ok(!Rules.isSingleSectionClaimed("去写作 拍摄题目生成结果 已领取"));
+        try{Rules.taskProgress("使用写作能力生成结果 拍摄题目生成结果 (2/3)");throw new AssertionError();}
+        catch(IllegalStateException expected){checks++;}
+        ok(Rules.progressOrNull("999999999999999999/3")==null);
+        ok(Rules.progressOrNull("2/999999999999999999")==null);
         System.out.println(checks+" schedule/progress checks passed");
     }
 }
