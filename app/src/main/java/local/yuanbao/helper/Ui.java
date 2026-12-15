@@ -846,13 +846,22 @@ final class Ui {
             Rect r=editor.rect;
             int tol=Math.round(16*density);
             Node best=null;
+            int bestRank=0,bestGap=Integer.MAX_VALUE;
             for(Node n:page.nodes){
-                if(!n.onScreen(w,h)||n==editor||n.rect.width()>=w*.35f||n.rect.left<r.right-tol
-                        ||n.rect.top>=r.bottom+tol||n.rect.bottom<=r.top-tol)continue;
+                if(!n.onScreen(w,h)||n==editor||n.rect.width()>=w*.35f||n.rect.left<r.right-tol)continue;
+                // A clipped category above the editor can be farther right than the arrow.
+                // Keep horizontal padding tolerance, but require real vertical alignment.
+                int overlap=Math.min(r.bottom,n.rect.bottom)-Math.max(r.top,n.rect.top);
+                if(overlap*2<Math.min(r.height(),n.rect.height()))continue;
                 String name=Rules.normalized(texts(n));
-                if(name.equals("发送")||name.equals("发送消息")||name.equals("生成")||name.equals("发送指令"))return n;
-                if(!name.isEmpty()||(!n.clickable&&!"android.widget.Button".equals(n.cls)))continue;
-                if(best==null||n.rect.right>best.rect.right)best=n;
+                boolean labeled=name.equals("发送")||name.equals("发送消息")||name.equals("生成")||name.equals("发送指令");
+                boolean button="android.widget.Button".equals(n.cls);
+                if(!labeled&&(!name.isEmpty()||(!button&&!n.clickable)))continue;
+                int rank=labeled?3:button?2:1;
+                int gap=Math.abs(n.rect.left-r.right);
+                if(rank>bestRank||(rank==bestRank&&gap<bestGap)){
+                    best=n;bestRank=rank;bestGap=gap;
+                }
             }
             return best;
         }

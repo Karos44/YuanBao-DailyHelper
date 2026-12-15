@@ -9,7 +9,38 @@ public class UiTest {
         Ui.Node n=new Ui.Node();n.text=text;n.desc=desc;n.cls=cls;n.enabled=n.visible=true;
         n.rect=new Rect(48,y,542,y+48);u.nodes.add(n);return n;
     }
+    static void photoSendChecks(){
+        // Honor BSN-AN00, Yuanbao 2.97: the clipped category above extends farther right.
+        Ui page=new Ui();
+        Ui.PhotoPlan plan=new Ui.PhotoPlan(0,1280,2788);
+        Ui.Node editor=add(page,"变为胶片柔光","","android.widget.EditText",1363);
+        editor.rect=new Rect(119,1363,1014,1531);
+        Ui.Node arrow=add(page,"","","android.widget.Button",1363);
+        arrow.rect=new Rect(1025,1363,1193,1531);
+        Ui.Node tab=add(page,"","","android.view.View",1160);
+        tab.clickable=true;
+        tab.rect=new Rect(1218,1160,1280,1328);
+        ok(plan.sendButton(page,3.5f)==arrow);
+        page.nodes.remove(arrow);
+        ok(plan.sendButton(page,3.5f)==null);
+        tab.rect.bottom=1370;
+        ok(plan.sendButton(page,3.5f)==null);
+        page.nodes.add(arrow);
+        tab.rect=new Rect(1218,1363,1280,1531);
+        ok(plan.sendButton(page,3.5f)==arrow);
+        arrow.cls="android.view.View";
+        arrow.clickable=true;
+        ok(plan.sendButton(page,3.5f)==arrow);
+        tab.desc="发送消息";
+        ok(plan.sendButton(page,3.5f)==tab);
+        tab.desc="更多";
+        editor.rect.top=1100;
+        ok(plan.sendButton(page,3.5f)==arrow);
+        arrow.desc="相册";
+        ok(plan.sendButton(page,3.5f)==null);
+    }
     static void photoPlanChecks(){
+        photoSendChecks();
         Ui page=new Ui();
         Ui.Node title=add(page,"智能P图","","android.widget.TextView",80);
         Ui.Node character=add(page,"","小番茄","android.widget.ImageView",300);
