@@ -44,6 +44,7 @@ class Engine {
         this.context=context;
         this.service=service;
         deadline=started+ACCOUNT_MS;
+        lastBringForwardMs=started-5500;
     }
 
     long now(){return System.nanoTime()/1_000_000L;}
@@ -354,9 +355,24 @@ class Engine {
             Ui after=read();
             if(after==null||after.chatReady()||!before.stableDescribe().equals(after.stableDescribe()))return;
             DisplayMetrics dm=metrics();
+            boolean tapped=false;
             for(String label:new String[]{"退出设置页面","返回","返回上一页","关闭"}){
                 Ui.Node btn=after.either(label);
-                if(btn!=null&&Ui.safeCloseTarget(btn,dm.widthPixels,dm.heightPixels)){tapFresh(btn,70);break;}
+                if(btn!=null&&Ui.safeCloseTarget(btn,dm.widthPixels,dm.heightPixels)){
+                    tapFresh(btn,70);tapped=true;break;
+                }
+            }
+            if(!tapped&&!inDismissOverlays){
+                Ui.Node fallback=null;
+                for(Ui.Node n:after.nodes){
+                    if(n.shown()&&n.clickable&&n.text.isEmpty()&&n.desc.isEmpty()
+                            &&n.rect.top<dm.heightPixels*0.16f&&n.rect.left<dm.widthPixels*0.20f
+                            &&n.rect.width()<dm.widthPixels*0.20f&&n.rect.height()<dm.heightPixels*0.10f
+                            &&Ui.safeCloseTarget(n,dm.widthPixels,dm.heightPixels)){
+                        fallback=n;break;
+                    }
+                }
+                if(fallback!=null)tapFresh(fallback,70);
             }
         }finally{inPressBack=false;}
     }
@@ -574,8 +590,8 @@ class Engine {
             }
             if(tracker.stopped(u))break;
             if(step==5){
-                // The swipe budget alone cannot establish that missing cards are unlisted.
-                map.values().removeIf(info->!info.present);
+                // Only treat missing cards as incomplete scan if the page was still moving.
+                if(tracker.unchanged==0)map.values().removeIf(info->!info.present);
                 break;
             }
             swipeUp();
@@ -751,13 +767,17 @@ class Engine {
 
         // Fast passive account sync: match greeting nickname on current page, or sidebar nickname when 2 slots exist.
         String fastNick=init.homeGreetingNickname();
+        boolean singleSlotNickMismatch=false;
         if(init.drawerOpen()){
             String sidebar=init.findSidebarNickname(init.findSidebarAvatar(metrics().heightPixels));
             if(!sidebar.isEmpty()){
                 if(!fastNick.isEmpty()&&!Rules.normalized(sidebar).equals(Rules.normalized(fastNick)))
                     throw new IllegalStateException("首页与侧边栏昵称不符，暂停任务");
-                if(!Accounts.slotIds(context).isEmpty()&&Accounts.findSlotByNickname(context,sidebar).isEmpty())
+                int slotCount=Accounts.slotIds(context).size();
+                if(slotCount>=2&&Accounts.findSlotByNickname(context,sidebar).isEmpty())
                     throw new IllegalStateException("无法唯一确认侧边栏账号，暂停任务");
+                if(slotCount==1&&Accounts.findSlotByNickname(context,sidebar).isEmpty())
+                    singleSlotNickMismatch=true;
                 fastNick=sidebar;
             }
         }
@@ -785,7 +805,8 @@ class Engine {
                 }
                 Accounts.setActiveId(context,current);
             }else if(!fastNick.isEmpty()&&!Accounts.slotIds(context).isEmpty()){
-                throw new IllegalStateException("当前元宝昵称与已录入账号不符，请先核对账号");
+                singleSlotNickMismatch=true;
+                log("提示：当前元宝昵称「"+fastNick+"」与已录入账号不一致，继续执行每日任务（本次跳过自动兑换，如已换号请重新录入）");
             }
         }
 
@@ -846,7 +867,11 @@ class Engine {
         if(!acct.isEmpty()){
             Accounts.updateTaskSummary(context,acct,doneCount,activeCount);
         }
-        if(acct.equals(Accounts.activeId(context))&&Accounts.isAutoRedeemFor(context,acct)){
+        if(singleSlotNickMismatch){
+            if(Accounts.isAutoRedeemFor(context,acct)){
+                log("积分兑换：当前昵称与已录入账号不一致，为防误兑本次已跳过自动兑换");
+            }
+        }else if(acct.equals(Accounts.activeId(context))&&Accounts.isAutoRedeemFor(context,acct)){
             try{
                 if(checkOnly)checkMallStatus();
                 else runAutoRedeem();
@@ -1327,10 +1352,13 @@ class Engine {
             if(page!=null&&(page.writingMode()||page.either("请输入你要写的主题")!=null))break;
             sleep(350);
         }while(now()<end);
-        Ui.Node topic=page==null?null:page.either("请输入你要写的主题");
+        if(page==null||(!page.writingMode()&&page.either("请输入你要写的主题")==null))
+            throw new IllegalStateException("未进入写作页，取消输入");
+        Ui.Node topic=page.either("请输入你要写的主题");
         if(topic!=null)tap(topic);
         page=read();
-        if(page==null||(!page.writingMode()&&page.either("请输入你要写的主题")==null))
+        if(page==null||page.welfare()||page.mallPage()
+                ||(!page.writingMode()&&page.either("请输入你要写的主题")==null&&page.inputEditor()==null))
             throw new IllegalStateException("未进入写作页，取消输入");
         String[] themes={"写一首关于清晨阳光的简短小诗。","写一段描写安静小花园的短文。","写一个关于友善小猫的简短故事。"};
         input(themes[done%themes.length]);
@@ -1957,8 +1985,13 @@ class Engine {
         }
         java.io.File avatar=Accounts.avatarFile(context,provider);
         if(gotAvatar&&tempAvatar.exists()){
-            java.nio.file.Files.move(tempAvatar.toPath(),avatar.toPath(),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try{
+                java.nio.file.Files.move(tempAvatar.toPath(),avatar.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }catch(java.nio.file.AtomicMoveNotSupportedException fallbackMove){
+                java.nio.file.Files.move(tempAvatar.toPath(),avatar.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         }
         Accounts.RegisterResult res=Accounts.registerOrUpdate(context,provider,nick,avatar.exists()?avatar.getAbsolutePath():"");
         if(!res.accepted)return "";

@@ -261,48 +261,50 @@ public class TaskService extends AccessibilityService {
     }
     boolean rewardVisible()throws Exception{
         if(Build.VERSION.SDK_INT<30)return false;
-        // Android 11 enforces a 1000ms minimum interval for AccessibilityService.takeScreenshot.
-        long remaining=REWARD_INTERVAL_MS-(SystemClock.uptimeMillis()-lastRewardShot);
-        if(remaining>0){
-            if(!rewardInvalidated)return lastRewardVisible;
-            Thread.sleep(remaining);
-        }
-        if(cancelled)throw new IllegalStateException("已停止运行");
-        lastRewardShot=SystemClock.uptimeMillis();
-        CountDownLatch done=new CountDownLatch(1);
-        boolean[] match={false};
-        boolean[] sampled={false};
-        onMain(()->{takeScreenshot(0,getMainExecutor(),new TakeScreenshotCallback(){
-            @Override public void onSuccess(ScreenshotResult result){
-                Bitmap hardware=null,software=null;
-                try{
-                    hardware=Bitmap.wrapHardwareBuffer(result.getHardwareBuffer(),result.getColorSpace());
-                    if(hardware!=null){
-                        software=hardware.copy(Bitmap.Config.ARGB_8888,false);
-                        final Bitmap pixels=software;
-                        if(pixels!=null){
-                            match[0]=RewardPattern.matches(pixels.getWidth(),pixels.getHeight(),pixels::getPixel);
-                            sampled[0]=true;
-                        }
-                    }
-                }catch(Exception ignored){}
-                finally{
-                    if(software!=null)software.recycle();
-                    if(hardware!=null)hardware.recycle();
-                    result.getHardwareBuffer().close();
-                    done.countDown();
-                }
+        for(int attempt=0;attempt<2;attempt++){
+            // Android 11 enforces a 1000ms minimum interval for AccessibilityService.takeScreenshot.
+            long remaining=REWARD_INTERVAL_MS-(SystemClock.uptimeMillis()-lastRewardShot);
+            if(remaining>0){
+                if(!rewardInvalidated&&attempt==0)return lastRewardVisible;
+                Thread.sleep(remaining);
             }
-            @Override public void onFailure(int errorCode){done.countDown();}
-        });return null;});
-        if(done.await(3,TimeUnit.SECONDS)&&sampled[0]){
-            lastRewardVisible=match[0];
-            rewardInvalidated=false;
-        }else if(lastRewardVisible){
-            rewardInvalidated=true;
-            throw new IllegalStateException("奖励弹窗截图核验失败，暂停操作");
+            if(cancelled)throw new IllegalStateException("已停止运行");
+            lastRewardShot=SystemClock.uptimeMillis();
+            CountDownLatch done=new CountDownLatch(1);
+            boolean[] match={false};
+            boolean[] sampled={false};
+            onMain(()->{takeScreenshot(0,getMainExecutor(),new TakeScreenshotCallback(){
+                @Override public void onSuccess(ScreenshotResult result){
+                    Bitmap hardware=null,software=null;
+                    try{
+                        hardware=Bitmap.wrapHardwareBuffer(result.getHardwareBuffer(),result.getColorSpace());
+                        if(hardware!=null){
+                            software=hardware.copy(Bitmap.Config.ARGB_8888,false);
+                            final Bitmap pixels=software;
+                            if(pixels!=null){
+                                match[0]=RewardPattern.matches(pixels.getWidth(),pixels.getHeight(),pixels::getPixel);
+                                sampled[0]=true;
+                            }
+                        }
+                    }catch(Exception ignored){}
+                    finally{
+                        if(software!=null)software.recycle();
+                        if(hardware!=null)hardware.recycle();
+                        result.getHardwareBuffer().close();
+                        done.countDown();
+                    }
+                }
+                @Override public void onFailure(int errorCode){done.countDown();}
+            });return null;});
+            if(done.await(3,TimeUnit.SECONDS)&&sampled[0]){
+                lastRewardVisible=match[0];
+                rewardInvalidated=false;
+                return lastRewardVisible;
+            }
+            if(!lastRewardVisible)return false;
         }
-        return lastRewardVisible;
+        rewardInvalidated=true;
+        throw new IllegalStateException("奖励弹窗截图核验失败，暂停操作");
     }
     void clearRewardCache(){rewardInvalidated=true;}
     <T>T onMain(Callable<T> action)throws Exception{

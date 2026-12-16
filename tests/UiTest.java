@@ -432,6 +432,47 @@ public class UiTest {
         adParent.text="";
         adParent.rect=new Rect(0,100,720,1500);
         ok(!Ui.safeCloseTarget(x,720,1600));
+
+        // 1. Multi-row composer: "发送消息" in toolbar row right below EditText, header "发送" at y=90 still rejected.
+        Ui multiRow=new Ui();
+        row(multiRow,null,"发送",90).clickable=true;
+        Ui.Node multiEd=add(multiRow,"","","android.widget.EditText",1200);
+        multiEd.rect=new Rect(40,1200,560,1290);
+        Ui.Node belowSend=add(multiRow,"发送消息","","android.widget.Button",1310);
+        belowSend.clickable=true;
+        belowSend.rect=new Rect(560,1310,660,1380);
+        ok(multiRow.findChatSendButton(720,1600)==belowSend);
+
+        // 2. Real Yuanbao welfare center header: "规则 / 积分 / 18500 / 奖品记录 / 兑换商城 / 距本轮结束还有".
+        Ui realHeader=new Ui();
+        row(realHeader,null,"规则",120).rect=new Rect(40,120,120,160);
+        row(realHeader,null,"积分",120).rect=new Rect(140,120,195,160);
+        row(realHeader,null,"18500",120).rect=new Rect(200,120,310,160);
+        row(realHeader,null,"奖品记录",120).rect=new Rect(420,120,540,160);
+        row(realHeader,null,"兑换商城",120).rect=new Rect(560,120,680,160);
+        row(realHeader,null,"距本轮结束还有",240);
+        ok(realHeader.readPoints(1600)==18500);
+
+        // 3. "开启签到提醒" modal vs normal welfare page with only "签到提醒".
+        Ui reminderModal=new Ui();
+        row(reminderModal,null,"每日问元宝",200);
+        row(reminderModal,null,"开启签到提醒",950);
+        Ui.Node modalClose=row(reminderModal,null,"关闭",1250);
+        ok(reminderModal.hasRewardPopupText()&&reminderModal.findRewardCloseButton()==modalClose);
+        Ui normalWelfare=new Ui();
+        row(normalWelfare,null,"每日问元宝",200);
+        row(normalWelfare,null,"签到提醒",240);
+        row(normalWelfare,null,"关闭",1250);
+        ok(!normalWelfare.hasRewardPopupText()&&normalWelfare.findRewardCloseButton()==null);
+
+        // 4. safeRedeem: balance prefixes ("可用积分：", "剩余积分 ") are skipped while real overpriced cost still fails.
+        Ui balanceDrawer=layeredDrawer("10万积分");
+        Ui.Node priceParent=balanceDrawer.either("10万积分").parent;
+        row(balanceDrawer,priceParent,"可用积分：300000积分",760);
+        row(balanceDrawer,priceParent,"剩余积分 200000积分",790);
+        ok(balanceDrawer.safeRedeem(balanceDrawer.either("立即兑换"),item,300000));
+        row(balanceDrawer,priceParent,"200000积分",880);
+        ok(!balanceDrawer.safeRedeem(balanceDrawer.either("立即兑换"),item,300000));
     }
 
     public static void main(String[] args){

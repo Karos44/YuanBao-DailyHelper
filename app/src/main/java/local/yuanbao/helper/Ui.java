@@ -368,10 +368,12 @@ final class Ui {
     }
     boolean camera(){return contains("案例演示")||contains("请平行于纸面拍摄")||contains("点击照亮")||sampleReady();}
     private boolean rewardMessage(){
-        return containsAny("恭喜获得","恭喜完成","签到成功","领取成功","开心收下")||has("任务完成");
+        return containsAny("恭喜获得","恭喜完成","签到成功","领取成功","开心收下")||has("任务完成")||has("开启签到提醒");
     }
     boolean hasRewardPopupText(){
-        return !camera()&&!welfare()&&!mallPage()&&!has("去使用")&&!has("立即兑换")&&rewardMessage();
+        if(camera()||mallPage()||has("去使用")||has("立即兑换"))return false;
+        if(has("开启签到提醒"))return true;
+        return !welfare()&&rewardMessage();
     }
     static boolean safeCloseTarget(Node n,int width,int height){
         if(!n.onScreen(width,height)||promotional(n))return false;
@@ -589,15 +591,22 @@ final class Ui {
             String raw=Rules.normalized(n.text.isEmpty()?n.desc:n.text).replace(",","").replace("，","");
             if(!raw.matches("\\d{1,8}")||rewardContext(n.desc))continue;
             int walletGap=Integer.MAX_VALUE,rewardGap=Integer.MAX_VALUE;
+            boolean walletUnder=false;
             for(Node label:nodes){
                 if(label==n||!label.visibleBox())continue;
                 int gap=Math.abs(label.rect.centerY()-n.rect.centerY());
                 if(gap>Math.max(64,n.rect.height()*2))continue;
                 String t=Rules.normalized(label.text),d=Rules.normalized(label.desc);
-                if(t.equals("我的积分")||d.equals("我的积分"))walletGap=Math.min(walletGap,gap);
+                if(t.equals("我的积分")||d.equals("我的积分")||t.equals("积分")||d.equals("积分")){
+                    walletGap=Math.min(walletGap,gap);
+                    boolean belowWallet=n.rect.top>=label.rect.top
+                            &&n.rect.top-label.rect.bottom<=Math.max(48,n.rect.height())
+                            &&Math.abs(label.rect.centerX()-n.rect.centerX())<=Math.max(label.rect.width(),n.rect.width())+48;
+                    if(belowWallet)walletUnder=true;
+                }
                 if(rewardContext(t+d))rewardGap=Math.min(rewardGap,gap);
             }
-            boolean walletRow=walletGap<n.rect.height()/2;
+            boolean walletRow=walletGap<n.rect.height()/2||walletUnder;
             if(rewardGap!=Integer.MAX_VALUE&&(!walletRow||rewardGap<=walletGap))continue;
             if(!walletRow&&(!header||raw.length()<3||n.rect.top<Math.round(screenHeight*.04f)))continue;
             int score=walletRow?walletGap:screenHeight+n.rect.top;
@@ -741,13 +750,17 @@ final class Ui {
                 "(\\d+(?:\\.\\d+)?)\\s*(万?)\\s*积分|(?:所需积分|消耗积分|兑换积分|积分价格|积分价|价格)\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(万?)").matcher(block);
         while(prices.find()){
             if(prices.group(1)!=null){
-                String before=block.substring(Math.max(0,prices.start()-6),prices.start());
+                String before=block.substring(Math.max(0,prices.start()-8),prices.start()).replaceAll("[:：\\s]+$","");
                 if(before.endsWith("优惠")||before.endsWith("立减")||before.endsWith("减免")||
                         before.endsWith("返还")||before.endsWith("立省")||before.endsWith("省")||
-                        before.endsWith("我的积分")||before.endsWith("我的积分:")||before.endsWith("我的积分："))continue;
+                        before.endsWith("我的积分")||before.endsWith("当前积分")||before.endsWith("可用积分")||
+                        before.endsWith("积分余额")||before.endsWith("剩余积分")||before.endsWith("现有积分")||
+                        before.endsWith("余额")||before.endsWith("剩余"))continue;
             }
             int group=prices.group(1)==null?3:1;
-            double cost=Double.parseDouble(prices.group(group))*(prices.group(group+1).isEmpty()?1:10000);
+            double cost;
+            try{cost=Double.parseDouble(prices.group(group))*(prices.group(group+1).isEmpty()?1:10000);}
+            catch(NumberFormatException overflow){return false;}
             if(cost<=0||cost>item.cost||cost>balance)return false;
             priced=true;
         }
@@ -1122,9 +1135,10 @@ final class Ui {
     }
 
     Node findChatSendButton(int screenWidth,int screenHeight){
-        Node editor=composer();
+        Node editor=inputEditor();
         Node labeled=null;
         int bestGap=Integer.MAX_VALUE;
+        int belowLimit=Math.max(240,Math.round(screenHeight*0.18f));
         for(Node n:nodes){
             if(n==editor||!n.onScreen(screenWidth,screenHeight)||promotional(n))continue;
             String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
@@ -1134,9 +1148,10 @@ final class Ui {
                 if(exact&&n.clickable)return n;
                 continue;
             }
-            if(n.rect.top>=editor.rect.bottom||n.rect.bottom<=editor.rect.top||
+            if(n.rect.bottom<=editor.rect.top||n.rect.top>editor.rect.bottom+belowLimit||
                     n.rect.centerX()<=editor.rect.centerX())continue;
-            int gap=Math.abs(n.rect.left-editor.rect.right)+(exact?0:screenWidth)+(n.clickable?0:100);
+            int vGap=Math.max(0,n.rect.top-editor.rect.bottom);
+            int gap=Math.abs(n.rect.left-editor.rect.right)+vGap*2+(exact?0:screenWidth)+(n.clickable?0:100);
             if(gap<bestGap){labeled=n;bestGap=gap;}
         }
         if(labeled!=null||editor==null||screenWidth<=0)return labeled;

@@ -582,6 +582,70 @@ public class EngineFlowTest {
         ok(Accounts.get(store,"qq").todayTotal==0&&State.lastPoints(store)==-1);
     }
 
+    static void pr2ReviewFixes()throws Exception{
+        // 1. Single-slot nickname mismatch should still run daily tasks cleanly while skipping auto-redeem.
+        Replay single=new Replay(){
+            @Override void runAutoRedeem(){throw new AssertionError("Should skip auto-redeem on single-slot mismatch");}
+        };
+        Accounts.registerOrUpdate(single.store,"wx","旧昵称","");
+        Accounts.setAutoRedeemFor(single.store,"wx",true);
+        single.page=page("Hi，改名后的昵称");
+        label(single.page,"每日问元宝",300);
+        label(single.page,"今日已完成",340);
+        label(single.page,"试试大家都在玩的模版 (3/3)",420);
+        label(single.page,"点击查看趣味内容 (1/1)",500);
+        label(single.page,"使用写作能力生成结果 (1/1)",580);
+        label(single.page,"拍摄题目生成结果 (1/1)",660);
+        label(single.page,"使用P图能力生成结果 (1/1)",740);
+        Engine.Summary singleRes=single.run(false);
+        ok(singleRes.scanComplete&&singleRes.completed==6&&singleRes.failed==0);
+
+        // 2. Five-task scan hitting bottom at step 4 and repeating at step 5 (unchanged == 1) should succeed with skipped=1.
+        Replay fiveTasks=new Replay();
+        fiveTasks.onAction=a->{
+            int step=Math.min(fiveTasks.ups,4);
+            Ui u=new Ui();
+            label(u,"兑换商城",80);label(u,"奖品记录",120);label(u,"规则",160);
+            label(u,"每日问元宝",250);label(u,"今日已完成",300);
+            label(u,"试试大家都在玩的模版 (3/3)",400);
+            label(u,"点击查看趣味内容 (1/1)",500);
+            label(u,"使用写作能力生成结果 (1/1)",600);
+            label(u,"卡片"+step,750);
+            if(step>=4)label(u,"拍摄题目生成结果 (1/1)",900);
+            fiveTasks.page=u;
+        };
+        fiveTasks.onAction.accept("INIT");
+        Engine.Summary fiveRes=fiveTasks.run(true);
+        ok(fiveRes.scanComplete&&fiveRes.completed==5&&fiveRes.skipped==1&&fiveRes.failed==0&&fiveTasks.ups==5);
+
+        // 3. writing(): succeeds even if tapping topic hides "选择写作类型" offscreen while EditText remains active.
+        Replay writeShift=new Replay();
+        writeShift.page=page("使用写作能力生成结果");
+        label(writeShift.page,"去写作",450);
+        writeShift.onAction=a->{
+            if(a.equals("去写作")){
+                Ui w=page("选择写作类型");
+                label(w,"请输入你要写的主题",1100);
+                writeShift.page=w;
+            }else if(a.equals("请输入你要写的主题")){
+                Ui focused=editor("写作编辑页");
+                focused.inputEditor().focused=true;
+                writeShift.page=focused;
+            }
+        };
+        writeShift.writing(0);
+        ok(writeShift.taps==3);
+
+        // 4. pressBack(): taps safe unlabeled top-left close icon when GLOBAL_ACTION_BACK leaves page unchanged.
+        Replay iconBack=new Replay();
+        iconBack.page=page("活动推广页");
+        Ui.Node corner=UiTest.add(iconBack.page,"","","android.widget.ImageView",80);
+        corner.clickable=true;
+        corner.rect=new Rect(20,80,100,160);
+        iconBack.pressBack();
+        ok(iconBack.backs==1&&iconBack.taps==1);
+    }
+
     public static void main(String[] args)throws Exception{
         fullRun();
         recovery();
@@ -592,6 +656,7 @@ public class EngineFlowTest {
         unknownAccounts();
         redemption();
         reports();
+        pr2ReviewFixes();
         System.out.println(checks+" engine flow & account checks passed");
     }
 }
