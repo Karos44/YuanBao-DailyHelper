@@ -864,6 +864,86 @@ public class UiTest {
         iconSend.rect=new Rect(600,1410,680,1490);
         ok(iconSendUi.findChatSendButton(720,1600)==iconSend);
 
+        // 6. Real 2.97.0 drawer: bare "10000" price, nested confirm node, split footer, overprice reject.
+        Ui drawer297=new Ui();
+        Ui.Node r297=row(drawer297,null,"",0);
+        row(drawer297,r297,"QQ超级会员1天卡",1160);
+        row(drawer297,r297,"每天限兑换1次",1230);
+        row(drawer297,r297,"10000",1300);
+        row(drawer297,r297,"使用规则",1450);
+        Ui.Node btn297=row(drawer297,r297,"立即兑换",2070);
+        btn297.clickable=true;
+        row(drawer297,btn297,"立即兑换",2075);
+        MallCatalog.Item day1=MallCatalog.findByName("QQ超级会员1天卡");
+        MallCatalog.Item day3=MallCatalog.findByName("QQ超级会员3天卡");
+        ok("ok".equals(drawer297.safeRedeemReason(btn297,day1,43000)));
+        drawer297.nodes.get(3).text="30000";
+        ok(!drawer297.safeRedeem(btn297,day1,43000));
+        drawer297.nodes.get(3).text="10,";
+        row(drawer297,r297,"000",1300);
+        drawer297.nodes.add(4,drawer297.nodes.remove(drawer297.nodes.size()-1));
+        ok(drawer297.safeRedeem(btn297,day1,43000));
+        row(drawer297,r297,"立即兑换",2090);
+        ok("dup_confirm".equals(drawer297.safeRedeemReason(btn297,day1,43000)));
+
+        Ui splitFooter297=new Ui();
+        Ui.Node sRoot=row(splitFooter297,null,"",0);
+        Ui.Node sMall=row(splitFooter297,sRoot,"",100);
+        row(splitFooter297,sMall,"全部商品",120);
+        row(splitFooter297,sMall,"兑换",360);
+        Ui.Node sSheet=row(splitFooter297,sRoot,"",800);
+        Ui.Node sBody=row(splitFooter297,sSheet,"",850);
+        row(splitFooter297,sBody,"QQ超级会员3天卡",1160);
+        row(splitFooter297,sBody,"30000",1300);
+        Ui.Node sFoot=row(splitFooter297,sSheet,"",1950);
+        Ui.Node sBtn=row(splitFooter297,sFoot,"立即兑换",2070);
+        ok("ok".equals(splitFooter297.safeRedeemReason(sBtn,day3,43000)));
+
+        // Redeemed card on mall list saying "去使用" must keep mallPage() == true; centered modal CTA beats off-center card.
+        Ui mallWithUsedCard=new Ui();
+        row(mallWithUsedCard,null,"全部商品",260).rect=new Rect(40,260,300,320);
+        row(mallWithUsedCard,null,"QQ超级会员1天卡",900).rect=new Rect(60,900,450,960);
+        Ui.Node cardUse=row(mallWithUsedCard,null,"去使用",1020);
+        cardUse.clickable=true;cardUse.rect=new Rect(140,1010,360,1090);
+        ok(mallWithUsedCard.mallPage()&&!mallWithUsedCard.hasRewardPopupText()&&mallWithUsedCard.findRewardCloseButton()==null);
+
+        Ui modalOverMall=new Ui();
+        Ui.Node mmRoot=row(modalOverMall,null,"",0);
+        mmRoot.clickable=true;mmRoot.rect=new Rect(0,0,1080,2400);
+        row(modalOverMall,mmRoot,"全部商品",260).rect=new Rect(40,260,300,320);
+        Ui.Node bgUse=row(modalOverMall,mmRoot,"去使用",1020);
+        bgUse.rect=new Rect(140,1010,360,1090);
+        row(modalOverMall,mmRoot,"兑换成功",1120).rect=new Rect(360,1100,720,1160);
+        Ui.Node wrap=row(modalOverMall,mmRoot,"",1400);
+        wrap.clickable=true;wrap.rect=new Rect(240,1380,840,1520);
+        Ui.Node useLbl=row(modalOverMall,wrap,"去使用",1410);
+        useLbl.rect=new Rect(320,1410,760,1490);
+        ok(!modalOverMall.hasRewardPopupText()&&modalOverMall.findRewardCloseButton()==null);
+        ok(modalOverMall.findRedeemUseNowButton(1080,2400)==useLbl);
+        ok(Ui.clickableButtonHost(useLbl,1080,2400)==wrap);
+        modalOverMall.nodes.remove(bgUse);
+        useLbl.text="去使用>";
+        ok(modalOverMall.findRedeemUseNowButton(1080,2400)==useLbl);
+        useLbl.text="使用规则";
+        ok(modalOverMall.findRedeemUseNowButton(1080,2400)!=useLbl);
+
+        // Prize records list ("奖品记录 + 待使用 + 已使用 + 已过期") must NOT match orderDetailPage(),
+        // and static rule text containing "绑定账号" must NOT trigger orderNeedsBinding().
+        Ui prizeList=new Ui();
+        row(prizeList,null,"奖品记录",140);
+        row(prizeList,null,"待使用",310);
+        row(prizeList,null,"已使用",310);
+        row(prizeList,null,"已过期",310);
+        ok(!prizeList.orderDetailPage());
+
+        Ui boundOrder=new Ui();
+        row(boundOrder,null,"订单详情",650);
+        row(boundOrder,null,"本商品为虚拟商品，使用积分兑换成功后，需前往「奖品记录」页绑定账号使用，所绑定的账号不支持换绑。",1600);
+        row(boundOrder,null,"立即使用",2180).clickable=true;
+        ok(boundOrder.orderDetailPage()&&!boundOrder.orderNeedsBinding());
+        row(boundOrder,null,"请先绑定权益账号",2220).clickable=true;
+        ok(boundOrder.orderNeedsBinding());
+
         System.out.println(checks+" UI self-healing & skill-discovery checks passed");
     }
 }

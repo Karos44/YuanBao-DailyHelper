@@ -112,6 +112,12 @@ class Engine {
         if(inDismissOverlays||inPressBack||awaitingExternalAuth||u==null)return false;
         inDismissOverlays=true;
         try{
+            if(u.has("去使用")||u.has("立即兑换")||u.contains("兑换成功")||u.orderDetailPage()){
+                overlayStreak=0;
+                overlayBlocked=false;
+                overlayMutedUntil=Long.MIN_VALUE;
+                return false;
+            }
             Ui.Node close=u.findRewardCloseButton();
             boolean shot=close==null&&rewardVisible();
             if(close==null&&!shot&&!u.hasRewardPopupText()){
@@ -1593,10 +1599,12 @@ class Engine {
         if(statuses.size()<targets.size()){
             scrollMallToTop();
             String prevDesc="";
+            int reenters=0;
             for(int step=0;step<14&&statuses.size()<targets.size();step++){
                 check();
                 Ui page=waitPage(4000);
                 if(page==null||!page.mallPage())break;
+                boolean reopened=false;
                 for(MallCatalog.Item item:targets){
                     if(statuses.containsKey(item.name))continue;
                     Ui.MallCardMatch m=page.findMallCard(item.name,dm.widthPixels,dm.heightPixels);
@@ -1607,24 +1615,44 @@ class Engine {
                             // Peek inside product drawer (read-only) to distinguish "立即兑换" vs "兑换已达上限".
                             tapGesture(m.actionNode);
                             String drawerState="未确认";
+                            Ui lastDrawer=null;
                             long peekEnd=now()+4500;
                             while(now()<peekEnd){
                                 Ui dr=waitPage(2000);
                                 if(dr!=null){
+                                    lastDrawer=dr;
+                                    Ui.Node btn=dr.either("立即兑换");
+                                    if(btn!=null){
+                                        String chk=dr.safeRedeemReason(btn,item,balance);
+                                        if("ok".equals(chk)){drawerState="可兑换";break;}
+                                        log("商城状态校验：「"+item.name+"」确认页未通过（"+chk+"）["+dr.describe()+"]");
+                                        drawerState="确认信息不符("+chk+")";break;
+                                    }
                                     if(dr.contains("兑换已达上限")||dr.contains("已达上限")||dr.contains("今日已兑")){drawerState="今日已达上限";break;}
                                     if(dr.contains("补货中")||dr.contains("已兑完")||dr.contains("已抢光")){drawerState="库存不足";break;}
-                                    if(dr.either("立即兑换")!=null){drawerState="可兑换";break;}
                                 }
                                 sleep(300);
                             }
-                            pressBack();
+                            closeRedeemDrawer(lastDrawer,dm);
                             sleep(400);
                             statuses.put(item.name,drawerState);
+                            if(statuses.size()<targets.size()){
+                                Ui after=waitPage(2500);
+                                if(after==null||!after.mallPage()){
+                                    openMall();
+                                    prevDesc="";
+                                    if(reenters<targets.size()+1){reenters++;step=-1;}
+                                    reopened=true;
+                                    break;
+                                }
+                                page=after;
+                            }
                         }
                     }
                 }
+                if(reopened)continue;
                 if(statuses.size()>=targets.size())break;
-                String d=page.stableDescribe();
+                String d=page.scrollFingerprint();
                 if(step>0&&!d.isEmpty()&&d.equals(prevDesc))break;
                 prevDesc=d;
                 swipeUp();
@@ -1638,6 +1666,65 @@ class Engine {
         String summary=(balance>=0?"余 "+balance+" 积分 · ":"")+String.join("、",parts);
         State.setLastRedeemSummary(context,summary);
         log("商城状态核对完成："+summary);
+    }
+
+    /** Dismisses a confirmation drawer or redeem-success modal without leaving the mall when possible. */
+    private void closeRedeemDrawer(Ui drawer,DisplayMetrics dm)throws Exception{
+        if(drawer!=null){
+            Ui.Node close=null;
+            for(String lbl:new String[]{"关闭","close","×","✕","暂不使用","稍后使用","取消"}){
+                Ui.Node c=drawer.either(lbl);
+                if(c!=null&&Ui.safeCloseTarget(c,dm.widthPixels,dm.heightPixels)){close=c;break;}
+            }
+            if(close==null){
+                int w=dm.widthPixels,h=dm.heightPixels;
+                for(Ui.Node n:drawer.nodes){
+                    if(!n.clickable||!n.onScreen(w,h))continue;
+                    if(!n.text.isEmpty()||!n.desc.isEmpty())continue;
+                    boolean upperRight=n.rect.left>w*.72f&&n.rect.top>h*.25f&&n.rect.top<h*.65f;
+                    boolean bottomCenter=n.rect.top>h*.62f&&n.rect.centerX()>w*.35f&&n.rect.centerX()<w*.65f;
+                    if((upperRight||bottomCenter)&&n.rect.width()<w*.18f&&n.rect.height()<h*.10f&&
+                            Ui.safeCloseTarget(n,w,h)){
+                        if(close==null||n.rect.top<close.rect.top)close=n;
+                    }
+                }
+            }
+            if(close!=null){
+                try{
+                    Ui cur=read();
+                    Ui.Node fresh=cur==null?null:cur.current(close);
+                    Ui.Node target=fresh!=null?fresh:close;
+                    if(target.onScreen(dm.widthPixels,dm.heightPixels)){
+                        boolean tapped=gesture(target.rect.exactCenterX(),target.rect.exactCenterY(),
+                                target.rect.exactCenterX(),target.rect.exactCenterY(),80);
+                        if(!tapped)tapNative(target,true);
+                    }
+                }catch(Exception e){
+                    if(cancelled())throw e;
+                }
+                sleep(450);
+                Ui after=waitPage(1200);
+                if(after!=null&&!after.has("立即兑换")&&!after.contains("兑换成功")&&
+                        (after.mallPage()||after.welfare()))return;
+            }
+        }
+        pressBack();
+        sleep(400);
+    }
+
+    /** Alternates fresh gestures with Accessibility ACTION_CLICK on a button's clickable host. */
+    private void dispatchActionTap(Ui.Node btn,DisplayMetrics dm,int attempt)throws Exception{
+        Ui.Node host=Ui.clickableButtonHost(btn,dm.widthPixels,dm.heightPixels);
+        Ui.Node target=(attempt>=2&&host!=null)?host:btn;
+        if(target==null||!target.onScreen(dm.widthPixels,dm.heightPixels))target=btn;
+        if(target==null||!target.onScreen(dm.widthPixels,dm.heightPixels))return;
+        float cx=target.rect.exactCenterX(),cy=target.rect.exactCenterY();
+        long hold=attempt>=2?120:90;
+        if(attempt%2==1){
+            if(!tapNative(target,false))gesture(cx,cy,cx,cy,hold);
+        }else{
+            gesture(cx,cy,cx,cy,hold);
+        }
     }
 
     void runAutoRedeem()throws Exception{
@@ -1703,7 +1790,7 @@ class Engine {
                             if(m2.found&&m2.actionNode!=null){match=m2;break;}
                         }
                     }
-                    String d=page.stableDescribe();
+                    String d=page.scrollFingerprint();
                     if(step>0&&!d.isEmpty()&&d.equals(prevDesc))break;
                     prevDesc=d;
                     gesture(dm.widthPixels*.5f,dm.heightPixels*.74f,dm.widthPixels*.5f,dm.heightPixels*.38f,400);
@@ -1729,10 +1816,12 @@ class Engine {
             // Wait for product confirmation drawer -> either "立即兑换" or limit/stock notice
             Ui.Node confirmBtn=null;
             String drawerBlock="";
+            Ui lastDrawer=null;
             long drawerEnd=now()+6500;
             while(now()<drawerEnd){
                 Ui dr=waitPage(2500);
                 if(dr!=null){
+                    lastDrawer=dr;
                     Ui.Node btn=dr.either("立即兑换");
                     if(btn!=null){confirmBtn=btn;break;}
                     if(dr.contains("兑换已达上限")||dr.contains("已达上限")||dr.contains("今日已兑")){
@@ -1750,13 +1839,13 @@ class Engine {
             if(!drawerBlock.isEmpty()){
                 log("积分兑换：「"+item.name+"」"+drawerBlock+"，跳过");
                 skipped.add(item.name+"("+drawerBlock+")");
-                pressBack();
+                closeRedeemDrawer(lastDrawer,dm);
                 continue;
             }
             if(confirmBtn==null){
                 log("积分兑换：「"+item.name+"」未弹出立即兑换确认页，返回继续");
                 skipped.add(item.name+"(未弹出确认页)");
-                pressBack();
+                closeRedeemDrawer(lastDrawer,dm);
                 continue;
             }
             Ui drawer=read();
@@ -1764,10 +1853,11 @@ class Engine {
             if(!account.equals(Accounts.activeId(context))||!Accounts.isAutoRedeemFor(context,account)||
                     !Accounts.redeemItemsFor(context,account).contains(item.name))
                 throw new IllegalStateException("兑换账号或清单已变化，已中止");
-            if(drawer==null||!drawer.safeRedeem(fresh,item,balance)){
-                log("积分兑换：确认页商品、价格或可用余额不符，取消兑换「"+item.name+"」");
+            String redeemCheck=drawer==null?"drawer_null":drawer.safeRedeemReason(fresh,item,balance);
+            if(!"ok".equals(redeemCheck)){
+                log("积分兑换：确认页校验未通过（"+redeemCheck+"），取消兑换「"+item.name+"」"+(drawer!=null?" ["+drawer.describe()+"]":""));
                 skipped.add(item.name+"(确认信息不符)");
-                if(drawer!=null)pressBack();
+                if(drawer!=null)closeRedeemDrawer(drawer,dm);
                 continue;
             }
             // Dispatch from the verified frame without another overlay/page wait.
@@ -1776,43 +1866,106 @@ class Engine {
             if(!gesture(cx,cy,cx,cy,70))throw new IllegalStateException("兑换确认手势未完成");
             sleep(800);
 
-            // Wait for "去使用" popup or error message
+            // Wait for "去使用" popup, direct order page, or error message
             Ui.Node useNowBtn=null;
+            Ui directOrderPage=null;
+            Ui lastRes=null;
             String failReason="";
-            long waitResEnd=now()+8000;
+            long waitResEnd=now()+10000;
             while(now()<waitResEnd){
                 Ui resPage=waitPage(3000);
                 if(resPage!=null){
-                    Ui.Node btn=resPage.either("去使用");
+                    lastRes=resPage;
+                    Ui.Node btn=resPage.findRedeemUseNowButton(dm.widthPixels,dm.heightPixels);
                     if(btn!=null){useNowBtn=btn;break;}
+                    if(resPage.orderDetailPage()){directOrderPage=resPage;break;}
                     if(resPage.contains("积分不足")){failReason="积分不足";break;}
-                    if(resPage.contains("已达上限")||resPage.contains("限兑换")){failReason="今日已达限购上限";break;}
+                    if(resPage.contains("已达上限")||resPage.contains("今日已兑")||resPage.contains("已达兑换上限")){failReason="今日已达限购上限";break;}
                     if(resPage.contains("补货中")||resPage.contains("已抢光")||resPage.contains("库存不足")){failReason="库存不足";break;}
                 }
                 sleep(450);
             }
 
-            if(useNowBtn==null){
-                log("积分兑换：「"+item.name+"」未兑换成功（"+(failReason.isEmpty()?"未见去使用弹窗":failReason)+"）");
+            if(useNowBtn==null&&directOrderPage==null){
+                boolean looksRedeemed=failReason.isEmpty()&&lastRes!=null&&
+                        lastRes.containsAny("兑换成功","已发放","已存入","已放入","兑换完成");
+                if(looksRedeemed){
+                    redeemed.add(item.name);
+                    if(balance>=0)balance=Math.max(0,balance-item.cost);
+                    log("积分兑换：已成功兑换「"+item.name+"」（未见去使用按钮，关闭弹窗）["+lastRes.tailDescribe()+"]");
+                    closeRedeemDrawer(lastRes,dm);
+                    break;
+                }
+                log("积分兑换：「"+item.name+"」未兑换成功（"+(failReason.isEmpty()?"未见去使用弹窗":failReason)+"）"+
+                        (lastRes!=null?" ["+lastRes.tailDescribe()+"]":""));
                 if(!failReason.isEmpty())skipped.add(item.name+"("+failReason+")");
-                pressBack();
+                closeRedeemDrawer(lastRes,dm);
+                Ui after=read();
+                if(after!=null&&(after.has("立即兑换")||after.contains("兑换成功")))break;
                 continue;
             }
 
             redeemed.add(item.name);
             if(balance>=0)balance=Math.max(0,balance-item.cost);
-            log("积分兑换：已成功兑换「"+item.name+"」，点击去使用");
-            tapGesture(useNowBtn);
-
-            // Wait for order detail page
-            Ui orderPage=null;
-            long orderEnd=now()+8000;
-            while(now()<orderEnd){
-                Ui p=waitPage(3000);
-                if(p!=null&&p.orderDetailPage()){orderPage=p;break;}
-                sleep(450);
+            Ui orderPage=directOrderPage;
+            if(orderPage==null){
+                log("积分兑换：已成功兑换「"+item.name+"」，点击去使用");
+                sleep(350);
+                for(int attempt=0;attempt<4&&orderPage==null;attempt++){
+                    Ui cur=read();
+                    if(cur!=null&&(cur.orderDetailPage()||cur.orderNeedsBinding())){
+                        orderPage=cur;break;
+                    }
+                    Ui.Node btn=cur==null?useNowBtn:cur.findRedeemUseNowButton(dm.widthPixels,dm.heightPixels);
+                    if(btn==null){
+                        long transEnd=now()+2500;
+                        while(now()<transEnd){
+                            Ui p=read();
+                            if(p!=null&&(p.orderDetailPage()||p.orderNeedsBinding())){orderPage=p;break;}
+                            if(p!=null){
+                                btn=p.findRedeemUseNowButton(dm.widthPixels,dm.heightPixels);
+                                if(btn!=null)break;
+                            }
+                            sleep(400);
+                        }
+                        if(orderPage!=null||btn==null)break;
+                    }
+                    dispatchActionTap(btn,dm,attempt);
+                    long navEnd=now()+2200;
+                    boolean vanished=false;
+                    while(now()<navEnd){
+                        Ui p=read();
+                        if(p!=null&&(p.orderDetailPage()||p.orderNeedsBinding())){orderPage=p;break;}
+                        if(p!=null&&p.findRedeemUseNowButton(dm.widthPixels,dm.heightPixels)==null){
+                            vanished=true;break;
+                        }
+                        sleep(400);
+                    }
+                    if(orderPage!=null)break;
+                    if(vanished){
+                        long extraEnd=now()+3500;
+                        while(now()<extraEnd){
+                            Ui p=read();
+                            if(p!=null&&(p.orderDetailPage()||p.orderNeedsBinding())){orderPage=p;break;}
+                            sleep(400);
+                        }
+                        break;
+                    }
+                }
+            }else{
+                log("积分兑换：已成功兑换「"+item.name+"」，已直接进入订单详情");
             }
             if(orderPage!=null){
+                // Wait briefly for the bottom CTA ("立即使用" / "请先绑定权益账号") when order header loads first.
+                long ctaEnd=now()+2500;
+                while(now()<ctaEnd){
+                    if(orderPage.orderNeedsBinding()||
+                            orderPage.findOrderUseButton(dm.widthPixels,dm.heightPixels)!=null||
+                            orderPage.orderUsed())break;
+                    sleep(350);
+                    Ui freshOrd=read();
+                    if(freshOrd!=null&&freshOrd.orderDetailPage())orderPage=freshOrd;
+                }
                 if(orderPage.orderNeedsBinding()){
                     log("积分兑换：「"+item.name+"」需先手动绑定对应账号（如QQ/手机号），已自动返回并稍后弹窗提醒");
                     State.setPendingBindNotice(context,item.name);
@@ -1820,39 +1973,62 @@ class Engine {
                     pressBack();
                     break;
                 }
-                Ui.Node useBtn=orderPage.either("立即使用");
+                Ui.Node useBtn=orderPage.findOrderUseButton(dm.widthPixels,dm.heightPixels);
                 if(useBtn!=null){
                     log("积分兑换：点击立即使用「"+item.name+"」");
-                    tapGesture(useBtn);
-                    long useEnd=now()+5000;
-                    while(now()<useEnd){
-                        Ui afterUse=waitPage(2500);
-                        if(afterUse!=null){
-                            if(afterUse.orderUsed()){
-                                log("积分兑换：「"+item.name+"」已确认使用");
-                                break;
-                            }
-                            if(afterUse.orderNeedsBinding()){
+                    boolean doneUse=false;
+                    for(int attempt=0;attempt<3&&!doneUse;attempt++){
+                        Ui cur=read();
+                        if(cur!=null){
+                            if(cur.orderUsed()){log("积分兑换：「"+item.name+"」已确认使用");doneUse=true;break;}
+                            if(cur.orderNeedsBinding()){
                                 log("积分兑换：「"+item.name+"」使用时提示需要绑定账号，已自动返回并稍后提醒");
                                 State.setPendingBindNotice(context,item.name);
-                                stoppedForBind=true;
-                                break;
-                            }
-                            if(afterUse.contains("只能使用一次")||afterUse.contains("使用上限")||afterUse.contains("明天再试")){
-                                log("积分兑换：「"+item.name+"」已兑换并存入奖品记录（同类权益今日已达使用次数上限）");
-                                break;
+                                stoppedForBind=true;doneUse=true;break;
                             }
                         }
-                        sleep(450);
+                        Ui.Node curBtn=cur==null?useBtn:cur.findOrderUseButton(dm.widthPixels,dm.heightPixels);
+                        if(curBtn==null){
+                            if(attempt==0)curBtn=useBtn;else break;
+                        }
+                        dispatchActionTap(curBtn,dm,attempt);
+                        long useEnd=now()+(attempt==0?3000:2500);
+                        while(now()<useEnd){
+                            Ui afterUse=read();
+                            if(afterUse!=null){
+                                if(afterUse.orderUsed()){
+                                    log("积分兑换：「"+item.name+"」已确认使用");
+                                    doneUse=true;break;
+                                }
+                                if(afterUse.orderNeedsBinding()){
+                                    log("积分兑换：「"+item.name+"」使用时提示需要绑定账号，已自动返回并稍后提醒");
+                                    State.setPendingBindNotice(context,item.name);
+                                    stoppedForBind=true;doneUse=true;break;
+                                }
+                                if(afterUse.contains("只能使用一次")||afterUse.contains("使用上限")||afterUse.contains("明天再试")){
+                                    log("积分兑换：「"+item.name+"」已兑换并存入奖品记录（同类权益今日已达使用次数上限）");
+                                    doneUse=true;break;
+                                }
+                            }
+                            sleep(450);
+                        }
                     }
                 }
                 pressBack();
                 sleep(600);
                 if(stoppedForBind)break;
+            }else{
+                Ui stuck=read();
+                log("积分兑换：「"+item.name+"」点击去使用后未进入订单页，安全结束本轮"+(stuck!=null?" ["+stuck.tailDescribe()+"]":""));
+                closeRedeemDrawer(stuck,dm);
+                break;
             }
-            // Refresh real balance back in mall
-            int refreshed=readMallPoints();
-            if(refreshed>=0)balance=refreshed;
+            // Refresh real balance back in mall when cleanly returned
+            Ui afterBack=read();
+            if(afterBack!=null&&afterBack.mallPage()){
+                int refreshed=readMallPoints();
+                if(refreshed>=0)balance=refreshed;
+            }
         }
 
         if(stoppedForBind){

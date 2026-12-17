@@ -87,6 +87,17 @@ final class Ui {
         }
         return labels.isEmpty()?"无可读控件（节点数="+nodes.size()+"）":String.join(" / ",labels);
     }
+    String tailDescribe(){
+        LinkedHashSet<String> labels=new LinkedHashSet<>();int length=0;
+        for(int i=nodes.size()-1;i>=0;i--){
+            Node n=nodes.get(i);
+            if(!n.shown())continue;
+            String s=Rules.normalized(n.text.isEmpty()?n.desc:n.text);
+            if(s.isEmpty()||s.length()>45||!labels.add(s))continue;
+            length+=s.length();if(labels.size()>=12||length>=180)break;
+        }
+        return labels.isEmpty()?"无可读控件（节点数="+nodes.size()+"）":String.join(" / ",labels);
+    }
     /** Stable page fingerprint for scroll-bottom detection, ignoring live countdown timers. */
     String stableDescribe(){
         return describe().replaceAll("\\d{1,2}:\\d{2}:\\d{2}","<T>");
@@ -379,7 +390,7 @@ final class Ui {
         return containsAny("恭喜获得","恭喜完成","签到成功","领取成功","开心收下")||has("任务完成")||has("开启签到提醒");
     }
     boolean hasRewardPopupText(){
-        if(camera()||mallPage()||has("去使用")||has("立即兑换"))return false;
+        if(camera()||mallPage()||has("去使用")||has("立即兑换")||contains("兑换成功")||orderDetailPage())return false;
         if(has("开启签到提醒"))return true;
         return !welfare()&&rewardMessage();
     }
@@ -399,7 +410,7 @@ final class Ui {
         return true;
     }
     Node findRewardCloseButton(){
-        if(camera()||has("去使用")||has("立即兑换"))return null;
+        if(camera()||has("去使用")||has("立即兑换")||contains("兑换成功")||orderDetailPage())return null;
         boolean guide=(contains("新版本")&&contains("立即更新"))||
                 containsAny("新功能","青少年模式","未成年人模式","无水印保存功能","产物挪到这里");
         if(!guide&&!rewardMessage())return null;
@@ -564,19 +575,81 @@ final class Ui {
         return contains("我的积分")||contains("回到顶部")||(has("兑换商城")&&contains("限兑换"));
     }
     boolean orderDetailPage(){
+        if((has("奖品记录")||has("积分明细"))&&has("已过期")&&
+                !contains("订单详情")&&!contains("商品金额"))return false;
         return contains("订单详情")||contains("商品金额")||has("立即使用")||has("待使用")||has("已使用");
     }
     boolean orderNeedsBinding(){
-        StringBuilder sb=new StringBuilder();
         for(Node n:nodes){
             if(!n.shown())continue;
-            if(!n.text.isEmpty())sb.append(n.text).append(' ');
-            if(!n.desc.isEmpty()&&!n.desc.equals(n.text))sb.append(n.desc).append(' ');
+            for(String raw:new String[]{n.text,n.desc}){
+                String s=Rules.normalized(raw);
+                if(s.isEmpty()||s.length()>36||s.contains("使用规则")||
+                        s.contains("本商品为虚拟商品")||s.contains("使用积分兑换成功后"))continue;
+                if(Rules.needsBinding(s))return true;
+            }
         }
-        return Rules.needsBinding(sb.toString());
+        return false;
     }
     boolean orderUsed(){
         return has("已使用")&&!has("待使用")&&!has("立即使用");
+    }
+    /** Returns the nearest clickable button-sized ancestor so WebView overlays receive reliable taps. */
+    static Node clickableButtonHost(Node n,int screenWidth,int screenHeight){
+        if(n==null)return null;
+        if(n.clickable&&n.onScreen(screenWidth,screenHeight))return n;
+        long limit=(long)screenWidth*screenHeight/4;
+        int maxH=Math.round(screenHeight*0.18f);
+        Node p=n.parent;
+        for(int depth=0;p!=null&&depth<3;depth++,p=p.parent){
+            if(!p.clickable||!p.onScreen(screenWidth,screenHeight))continue;
+            long area=(long)p.rect.width()*p.rect.height();
+            if(area<=limit&&p.rect.height()<=maxH)return p;
+        }
+        return n;
+    }
+    Node findRedeemUseNowButton(int screenWidth,int screenHeight){
+        return findActionButton(screenWidth,screenHeight,true);
+    }
+    Node findOrderUseButton(int screenWidth,int screenHeight){
+        return findActionButton(screenWidth,screenHeight,false);
+    }
+    private Node findActionButton(int screenWidth,int screenHeight,boolean redeemModal){
+        Node best=null;
+        int bestScore=-1;
+        long bestArea=-1;
+        long limit=(long)screenWidth*screenHeight/4;
+        boolean successModal=redeemModal&&containsAny("兑换成功","已发放","已存入","已放入","兑换完成","恭喜");
+        for(Node n:nodes){
+            if(!n.onScreen(screenWidth,screenHeight))continue;
+            long area=(long)n.rect.width()*n.rect.height();
+            if(area<=0||area>limit)continue;
+            String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+            String lbl=!t.isEmpty()?t:d;
+            if(lbl.isEmpty()||lbl.contains("使用规则")||lbl.equals("已使用")||(!redeemModal&&lbl.equals("待使用")))continue;
+            int tier=0;
+            if(redeemModal){
+                if(t.equals("去使用")||d.equals("去使用"))tier=300;
+                else if(lbl.length()<=8&&lbl.contains("去使用"))tier=200;
+                else if(successModal&&lbl.length()<=8&&(lbl.contains("立即使用")||lbl.contains("前往使用")||lbl.contains("去查看")||lbl.contains("查看奖品")))tier=100;
+            }else{
+                if(t.equals("立即使用")||d.equals("立即使用"))tier=300;
+                else if(lbl.length()<=8&&(lbl.contains("立即使用")||lbl.contains("确认使用")||lbl.contains("去使用")))tier=200;
+            }
+            if(tier==0)continue;
+            Node host=clickableButtonHost(n,screenWidth,screenHeight);
+            boolean centered=Math.abs(n.rect.centerX()-screenWidth/2)<=screenWidth*0.18f;
+            boolean wideModal=n.rect.width()>=screenWidth*0.25f||(host!=null&&host.rect.width()>=screenWidth*0.25f);
+            int score=tier+(centered?40:0)+(wideModal?25:0)+(n.clickable?30:0)+(host!=null&&host.clickable?20:0)
+                    +(n.rect.top>screenHeight*0.25f?15:0)
+                    +(n.rect.height()>=48&&n.rect.width()>=100?10:0);
+            if(score>bestScore||(score==bestScore&&area>bestArea)){
+                best=n;
+                bestScore=score;
+                bestArea=area;
+            }
+        }
+        return best;
     }
     private static boolean rewardContext(String text){
         return text.contains("奖励")||text.contains("得积分")||text.contains("领取")||
@@ -708,15 +781,47 @@ final class Ui {
         return false;
     }
 
+    private static boolean isIgnoredPricePrefix(String before){
+        return before.endsWith("优惠")||before.endsWith("立减")||before.endsWith("减免")||
+                before.endsWith("返还")||before.endsWith("立省")||before.endsWith("省")||
+                before.endsWith("我的积分")||before.endsWith("当前积分")||before.endsWith("可用积分")||
+                before.endsWith("积分余额")||before.endsWith("剩余积分")||before.endsWith("现有积分")||
+                before.endsWith("余额")||before.endsWith("剩余")||
+                before.endsWith("限兑换")||before.endsWith("限兑")||before.endsWith("每天限")||
+                before.endsWith("每14天限")||before.endsWith("每30天限")||before.endsWith("已兑")||
+                before.endsWith("剩")||before.endsWith("满")||before.endsWith("立减")||before.endsWith("减");
+    }
+
     // WebView may split the price and title into sibling containers inside an HTML
     // confirmation drawer overlaying the mall list. Isolate the drawer subtree when
     // present; otherwise inspect the entire frame and reject mixed mall/drawer trees.
     boolean safeRedeem(Node confirm,MallCatalog.Item item,int balance){
-        if(confirm==null||!confirm.shown()||!nodes.contains(confirm)||promotional(confirm)||
-                balance<item.cost)return false;
+        return "ok".equals(safeRedeemReason(confirm,item,balance));
+    }
+
+    String safeRedeemReason(Node confirm,MallCatalog.Item item,int balance){
+        if(confirm==null)return "confirm_null";
+        if(!confirm.shown()||!nodes.contains(confirm)||promotional(confirm))return "confirm_hidden";
+        if(balance<item.cost)return "low_balance:"+balance+"<"+item.cost;
         Node scope=confirm;
         while(scope.parent!=null&&!hasMallChrome(scope.parent))scope=scope.parent;
         boolean scopedDrawer=scope!=confirm;
+        List<Node> scopes=new ArrayList<>();
+        scopes.add(scope);
+        if(scopedDrawer){
+            boolean hasTitle=false;
+            for(Node n:nodes){
+                if(!n.visible||!inside(n,scope))continue;
+                if(productLabel(Rules.normalized(n.text),item.name)||productLabel(Rules.normalized(n.desc),item.name)){
+                    hasTitle=true;break;
+                }
+            }
+            if(!hasTitle&&scope.parent!=null){
+                for(Node sib:scope.parent.children){
+                    if(sib!=scope&&sib.visible&&!hasMallChrome(sib))scopes.add(sib);
+                }
+            }
+        }
         boolean found=false,priced=false;
         StringBuilder labels=new StringBuilder();
         Node previous=null;
@@ -726,59 +831,75 @@ final class Ui {
             if(!n.visible)continue;
             String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
             boolean action="立即兑换".equals(t)||"立即兑换".equals(d);
-            if(action&&n!=confirm)return false;
+            if(action&&n!=confirm&&!inside(n,confirm)&&!inside(confirm,n))return "dup_confirm";
             if(scopedDrawer){
-                if(!inside(n,scope))continue;
-            }else if(confirm.parent==null?n.parent!=null:!inside(n,scope))return false;
+                boolean inScope=false;
+                for(Node sc:scopes)if(inside(n,sc)){inScope=true;break;}
+                if(!inScope)continue;
+            }else if(confirm.parent==null?n.parent!=null:!inside(n,scope))return "outside_scope";
             if(n.windowId!=confirm.windowId||"兑换".equals(t)||"兑换".equals(d)||
                     t.contains("全部商品")||d.contains("全部商品")||
                     (!scopedDrawer&&(t.contains("我的积分")||d.contains("我的积分")))||
                     t.contains("积分不足")||d.contains("积分不足")||
                     t.contains("已达上限")||d.contains("已达上限")||
-                    t.contains("已兑完")||d.contains("已兑完"))return false;
-            if(otherProduct(n.text,item.name)||otherProduct(n.desc,item.name))return false;
+                    t.contains("已兑完")||d.contains("已兑完"))return "mixed_chrome";
+            if(otherProduct(n.text,item.name)||otherProduct(n.desc,item.name))return "other_product";
             if(productLabel(t,item.name)||productLabel(d,item.name))found=true;
             // Keep a thousands separator attached across adjacent price fragments and reject ambiguous split digits.
             for(String part:new String[]{t,d.equals(t)?"":d}){
                 if(part.isEmpty())continue;
                 String s=part.replace('，',',');
-                if(s.equals(","))return false;
+                if(s.equals(","))return "split_comma";
                 boolean tail=last.matches(".*\\d,$"),head=s.matches(",\\d.*");
                 if(tail||head){
                     if(previous==null||previous==n||previous.parent!=n.parent||
                             (!sameRow(previous,n)&&previous.parent==null)||
                             !last.matches(".*\\d,?")||tail==head||
-                            !s.matches(",?\\d{3}(?:\\D.*)?"))return false;
+                            !s.matches(",?\\d{3}(?:\\D.*)?"))return "split_digits";
                 }else{
                     if(previous!=null&&previous!=n&&previous.parent==n.parent&&
-                            last.matches(".*\\d$")&&s.matches("\\d.*"))return false;
+                            last.matches(".*\\d$")&&s.matches("\\d.*"))return "split_digits";
                     labels.append(' ');
                 }
                 labels.append(s);
                 last=s;previous=n;
             }
         }
-        if(!found||last.matches(".*\\d,$"))return false;
+        if(!found)return "no_title";
+        if(last.matches(".*\\d,$"))return "trailing_comma";
         String block=labels.toString().replace(",","");
         java.util.regex.Matcher prices=java.util.regex.Pattern.compile(
                 "(\\d+(?:\\.\\d+)?)\\s*(万?)\\s*积分|(?:所需积分|消耗积分|兑换积分|积分价格|积分价|价格)\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(万?)").matcher(block);
         while(prices.find()){
             if(prices.group(1)!=null){
-                String before=block.substring(Math.max(0,prices.start()-8),prices.start()).replaceAll("[:：\\s]+$","");
-                if(before.endsWith("优惠")||before.endsWith("立减")||before.endsWith("减免")||
-                        before.endsWith("返还")||before.endsWith("立省")||before.endsWith("省")||
-                        before.endsWith("我的积分")||before.endsWith("当前积分")||before.endsWith("可用积分")||
-                        before.endsWith("积分余额")||before.endsWith("剩余积分")||before.endsWith("现有积分")||
-                        before.endsWith("余额")||before.endsWith("剩余"))continue;
+                String before=block.substring(Math.max(0,prices.start()-10),prices.start()).replaceAll("[:：\\s]+$","");
+                if(isIgnoredPricePrefix(before))continue;
             }
             int group=prices.group(1)==null?3:1;
             double cost;
             try{cost=Double.parseDouble(prices.group(group))*(prices.group(group+1).isEmpty()?1:10000);}
-            catch(NumberFormatException overflow){return false;}
-            if(cost<=0||cost>item.cost||cost>balance)return false;
+            catch(NumberFormatException overflow){return "price_overflow";}
+            if(cost<=0||cost>item.cost||cost>balance)return "price_mismatch:"+Math.round(cost)+"/"+item.cost+"/"+balance;
             priced=true;
         }
-        return priced;
+        // Real 2.97.0 drawer renders "[star icon] 10000" or "1万" as a standalone token without the word "积分".
+        if(!priced){
+            java.util.regex.Matcher bare=java.util.regex.Pattern.compile(
+                    "(?<![\\d.])(?:(\\d{3,6})(?![\\d.万])|(\\d+(?:\\.\\d+)?)万)").matcher(block);
+            while(bare.find()){
+                String before=block.substring(Math.max(0,bare.start()-12),bare.start()).replaceAll("[:：\\s]+$","");
+                if(isIgnoredPricePrefix(before))continue;
+                String after=block.substring(bare.end(),Math.min(block.length(),bare.end()+4));
+                if(after.matches("^(?:天|小时|次|元|折|月|年|日|周|份|个|张|人|秒|分|%|万).*"))continue;
+                String num=bare.group(1)!=null?bare.group(1):bare.group(2);
+                double cost;
+                try{cost=Double.parseDouble(num)*(bare.group(1)!=null?1:10000);}
+                catch(NumberFormatException overflow){return "price_overflow";}
+                if(cost<100||cost>item.cost||cost>balance)return "price_mismatch:"+Math.round(cost)+"/"+item.cost+"/"+balance;
+                priced=true;
+            }
+        }
+        return priced?"ok":"no_price";
     }
     Node authButton(String expectedNick){
         String nick=Rules.normalized(expectedNick);

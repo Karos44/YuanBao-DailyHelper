@@ -736,6 +736,342 @@ public class EngineFlowTest {
         ok(State.lastPoints(run.store)==25000);
         ok(State.taskValue(run.store,"","same_template").contains("今日无此任务"));
         ok(State.isTodayAllCompleted(run.store));
+
+        // 1) Real 2.97.0 drawer: bare "10000" price + "每天限兑换1次" persisting 1 frame after tap.
+        int[] waitFrames={0};
+        boolean[] waitingResult={false};
+        Replay mallRun=new Replay(){
+            @Override Ui snapshot(){
+                if(waitingResult[0]&&waitFrames[0]++>=1){waitingResult[0]=false;page=page("去使用");}
+                return super.snapshot();
+            }
+        };
+        mallRun.dm.widthPixels=1080;mallRun.dm.heightPixels=2400;mallRun.dm.density=3;
+        State.setAutoRedeemEnabled(mallRun.store,true);
+        State.setRedeemItems(mallRun.store,Collections.singleton("QQ超级会员1天卡"));
+        mallRun.page=new Ui();
+        Ui.Node mRoot=label(mallRun.page,"",0);
+        UiTest.row(mallRun.page,mRoot,"全部商品",260);
+        UiTest.row(mallRun.page,mRoot,"兑换商城",180);
+        UiTest.row(mallRun.page,mRoot,"43000",200).rect=new Rect(820,180,980,240);
+        UiTest.row(mallRun.page,mRoot,"QQ超级会员1天卡",1400).rect=new Rect(100,1400,450,1460);
+        UiTest.row(mallRun.page,mRoot,"兑换",1550).rect=new Rect(150,1550,350,1640);
+        mallRun.onAction=a->{
+            if(a.equals("兑换")){
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                Ui.Node bg=UiTest.row(dr,r,"",100);
+                UiTest.row(dr,bg,"全部商品",120);
+                UiTest.row(dr,bg,"兑换",360);
+                Ui.Node sh=UiTest.row(dr,r,"",780);
+                UiTest.row(dr,sh,"QQ超级会员1天卡",1160);
+                UiTest.row(dr,sh,"每天限兑换1次",1230);
+                UiTest.row(dr,sh,"10000",1300);
+                UiTest.row(dr,sh,"使用规则",1450);
+                UiTest.row(dr,sh,"立即兑换",2070).clickable=true;
+                mallRun.page=dr;
+            }else if(a.equals("立即兑换")){
+                waitingResult[0]=true;
+            }else if(a.equals("去使用")){
+                mallRun.page=page("订单详情");
+            }
+        };
+        mallRun.runAutoRedeem();
+        ok(mallRun.taps==3&&State.lastRedeemSummary(mallRun.store).contains("成功兑换"));
+
+        // 2) checkMallStatus with 2 items: BACK exits mall after item 1 -> re-opens mall and finds item 2; also test unlabeled X.
+        Set<String> both=new LinkedHashSet<>(Arrays.asList("QQ超级会员1天卡","QQ超级会员3天卡"));
+        java.util.function.Supplier<Ui> mallTop=()->{
+            Ui u=new Ui();
+            Ui.Node r=label(u,"",0);
+            UiTest.row(u,r,"全部商品",260);
+            UiTest.row(u,r,"兑换商城",180);
+            UiTest.row(u,r,"37000",200).rect=new Rect(820,180,980,240);
+            UiTest.row(u,r,"QQ超级会员1天卡",1400).rect=new Rect(100,1400,450,1460);
+            UiTest.row(u,r,"兑换",1550).rect=new Rect(150,1550,350,1640);
+            return u;
+        };
+        java.util.function.Supplier<Ui> mallSecond=()->{
+            Ui u=new Ui();
+            Ui.Node r=label(u,"",0);
+            UiTest.row(u,r,"全部商品",260);
+            UiTest.row(u,r,"兑换商城",180);
+            UiTest.row(u,r,"37000",200).rect=new Rect(820,180,980,240);
+            UiTest.row(u,r,"QQ超级会员3天卡",1400).rect=new Rect(100,1400,450,1460);
+            UiTest.row(u,r,"兑换",1550).rect=new Rect(150,1550,350,1640);
+            return u;
+        };
+        java.util.function.Supplier<Ui> growthHome=()->{
+            Ui u=page("成长中心");
+            label(u,"每日问元宝",250);label(u,"今日已完成",300);label(u,"规则",160);
+            UiTest.row(u,null,"兑换商城",180).rect=new Rect(420,160,640,220);
+            return u;
+        };
+        Replay checkRun=new Replay();
+        checkRun.dm.widthPixels=1080;checkRun.dm.heightPixels=2400;checkRun.dm.density=3;
+        State.setRedeemItems(checkRun.store,both);
+        checkRun.page=mallTop.get();
+        checkRun.onAction=a->{
+            if(a.equals("兑换")&&checkRun.page!=null){
+                String card=checkRun.page.contains("QQ超级会员3天卡")?"QQ超级会员3天卡":"QQ超级会员1天卡";
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                UiTest.row(dr,r,card,1160);
+                UiTest.row(dr,r,card.contains("3天")?"30000":"10000",1300);
+                UiTest.row(dr,r,"立即兑换",2070).clickable=true;
+                checkRun.page=dr;
+            }else if(a.equals("BACK")){
+                checkRun.page=growthHome.get();
+            }else if(a.equals("兑换商城")||a.equals("DOWN")){
+                checkRun.page=mallTop.get();
+            }else if(a.equals("UP")){
+                checkRun.page=mallSecond.get();
+            }
+        };
+        checkRun.checkMallStatus();
+        String cs=State.lastRedeemSummary(checkRun.store);
+        ok(cs.contains("QQ超级会员1天卡(可兑换)")&&cs.contains("QQ超级会员3天卡(可兑换)"));
+
+        Replay xRun=new Replay();
+        xRun.dm.widthPixels=1080;xRun.dm.heightPixels=2400;xRun.dm.density=3;
+        State.setRedeemItems(xRun.store,both);
+        xRun.page=mallTop.get();
+        xRun.onAction=a->{
+            if(a.equals("兑换")&&xRun.page!=null){
+                String card=xRun.page.contains("QQ超级会员3天卡")?"QQ超级会员3天卡":"QQ超级会员1天卡";
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                UiTest.row(dr,r,card,1160);
+                UiTest.row(dr,r,card.contains("3天")?"30000":"10000",1300);
+                UiTest.row(dr,r,"立即兑换",2070).clickable=true;
+                Ui.Node x=UiTest.row(dr,r,"",1020);
+                x.clickable=true;x.rect=new Rect(940,1020,1020,1100);
+                xRun.page=dr;
+            }else if(a.isEmpty()||a.equals("unmatched")||a.equals("UP")){
+                xRun.page=mallSecond.get();
+            }
+        };
+        xRun.checkMallStatus();
+        String xs=State.lastRedeemSummary(xRun.store);
+        ok(xRun.backs==0&&xs.contains("QQ超级会员1天卡(可兑换)")&&xs.contains("QQ超级会员3天卡(可兑换)"));
+
+        // 3) "去使用" popup with rewardVisible=true must NOT be dismissed by dismissOverlays().
+        Replay guardRun=new Replay();
+        guardRun.dm.widthPixels=1080;guardRun.dm.heightPixels=2400;guardRun.dm.density=3;
+        State.setAutoRedeemEnabled(guardRun.store,true);
+        State.setRedeemItems(guardRun.store,Collections.singleton("QQ超级会员1天卡"));
+        guardRun.page=mallTop.get();
+        guardRun.onAction=a->{
+            if(a.equals("兑换")){
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                UiTest.row(dr,r,"QQ超级会员1天卡",1160);
+                UiTest.row(dr,r,"10000",1300);
+                UiTest.row(dr,r,"立即兑换",2070).clickable=true;
+                guardRun.page=dr;
+            }else if(a.equals("立即兑换")){
+                Ui pop=new Ui();
+                UiTest.row(pop,null,"全部商品",260).rect=new Rect(40,260,300,320);
+                UiTest.row(pop,null,"兑换成功",1120).rect=new Rect(360,1100,720,1160);
+                Ui.Node ub=UiTest.row(pop,null,"去使用",1420);
+                ub.clickable=true;ub.rect=new Rect(300,1400,780,1500);
+                guardRun.reward=true;
+                guardRun.page=pop;
+            }else if(a.equals("去使用")){
+                guardRun.reward=false;
+                Ui ord=page("订单详情");
+                UiTest.row(ord,null,"立即使用",1600).rect=new Rect(300,1580,780,1680);
+                guardRun.page=ord;
+            }else if(a.equals("立即使用")){
+                guardRun.page=page("已使用");
+            }
+        };
+        guardRun.runAutoRedeem();
+        ok(guardRun.backs==1&&State.lastRedeemSummary(guardRun.store).contains("成功兑换 QQ超级会员1天卡"));
+
+        // 4) tapNative fallback when gesture on "去使用" is ignored -> completes order & advances to item 2.
+        int[] useNowGestures={0},nativeClicks={0};
+        Replay fallbackRun=new Replay(){
+            @Override boolean tapNative(Ui.Node n,boolean closing){
+                if(n!=null&&("去使用".equals(n.text)||"去使用".equals(n.desc))){
+                    nativeClicks[0]++;
+                    Ui ord=page("订单详情");
+                    UiTest.row(ord,null,"立即使用",1600).rect=new Rect(300,1580,780,1680);
+                    page=ord;
+                    return true;
+                }
+                return false;
+            }
+        };
+        fallbackRun.dm.widthPixels=1080;fallbackRun.dm.heightPixels=2400;fallbackRun.dm.density=3;
+        State.setAutoRedeemEnabled(fallbackRun.store,true);
+        State.setRedeemItems(fallbackRun.store,both);
+        fallbackRun.page=mallTop.get();
+        fallbackRun.onAction=a->{
+            if(a.equals("兑换")&&fallbackRun.page!=null){
+                String card=fallbackRun.page.contains("QQ超级会员3天卡")?"QQ超级会员3天卡":"QQ超级会员1天卡";
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                UiTest.row(dr,r,card,1160);
+                UiTest.row(dr,r,card.contains("3天")?"30000":"10000",1300);
+                UiTest.row(dr,r,"立即兑换",2070).clickable=true;
+                fallbackRun.page=dr;
+            }else if(a.equals("立即兑换")){
+                Ui pop=new Ui();
+                UiTest.row(pop,null,"全部商品",260).rect=new Rect(40,260,300,320);
+                UiTest.row(pop,null,"兑换成功",1120).rect=new Rect(360,1100,720,1160);
+                Ui.Node ub=UiTest.row(pop,null,"去使用",1420);
+                ub.clickable=true;ub.rect=new Rect(300,1400,780,1500);
+                fallbackRun.page=pop;
+            }else if(a.equals("去使用")){
+                useNowGestures[0]++;
+            }else if(a.equals("立即使用")){
+                fallbackRun.page=page("已使用");
+            }else if(a.equals("BACK")||a.equals("UP")){
+                fallbackRun.page=mallSecond.get();
+            }else if(a.equals("DOWN")){
+                fallbackRun.page=mallTop.get();
+            }
+        };
+        fallbackRun.runAutoRedeem();
+        String fs=State.lastRedeemSummary(fallbackRun.store);
+        ok(useNowGestures[0]>=1&&nativeClicks[0]==2&&fs.contains("QQ超级会员1天卡")&&fs.contains("QQ超级会员3天卡"));
+
+        // 5) Unresponsive "去使用" + stuck modal over mall: stops with ups==0 and 0 taps on 3-day card.
+        boolean[] touchedSecondCard={false};
+        Replay stuckRun=new Replay();
+        stuckRun.dm.widthPixels=1080;stuckRun.dm.heightPixels=2400;stuckRun.dm.density=3;
+        State.setAutoRedeemEnabled(stuckRun.store,true);
+        State.setRedeemItems(stuckRun.store,both);
+        stuckRun.page=mallTop.get();
+        stuckRun.onAction=a->{
+            if(a.equals("兑换")){
+                if(stuckRun.page!=null&&stuckRun.page.contains("QQ超级会员3天卡"))touchedSecondCard[0]=true;
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                UiTest.row(dr,r,"QQ超级会员1天卡",1160);
+                UiTest.row(dr,r,"10000",1300);
+                UiTest.row(dr,r,"立即兑换",2070).clickable=true;
+                stuckRun.page=dr;
+            }else if(a.equals("立即兑换")){
+                Ui pop=new Ui();
+                UiTest.row(pop,null,"全部商品",260).rect=new Rect(40,260,300,320);
+                UiTest.row(pop,null,"QQ超级会员3天卡",1400).rect=new Rect(100,1400,450,1460);
+                UiTest.row(pop,null,"兑换",1550).rect=new Rect(150,1550,350,1640);
+                UiTest.row(pop,null,"兑换成功",1120).rect=new Rect(360,1100,720,1160);
+                Ui.Node ub=UiTest.row(pop,null,"去使用",1420);
+                ub.clickable=true;ub.rect=new Rect(300,1400,780,1500);
+                stuckRun.page=pop;
+            }
+        };
+        stuckRun.runAutoRedeem();
+        ok(stuckRun.ups==0&&!touchedSecondCard[0]&&State.lastRedeemSummary(stuckRun.store).contains("QQ超级会员1天卡"));
+
+        // 6) Exact 13:17:56 MuMu case: "去使用" popup over "全部商品" WITHOUT "兑换成功" wording and with "立即兑换" still in DOM.
+        Replay noSuccessLabelRun=new Replay();
+        noSuccessLabelRun.dm.widthPixels=1080;noSuccessLabelRun.dm.heightPixels=2400;noSuccessLabelRun.dm.density=3;
+        State.setAutoRedeemEnabled(noSuccessLabelRun.store,true);
+        State.setRedeemItems(noSuccessLabelRun.store,Collections.singleton("QQ超级会员1天卡"));
+        noSuccessLabelRun.page=mallTop.get();
+        noSuccessLabelRun.onAction=a->{
+            if(a.equals("兑换")){
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                UiTest.row(dr,r,"QQ超级会员1天卡",1160);
+                UiTest.row(dr,r,"10000",1300);
+                UiTest.row(dr,r,"立即兑换",2070).clickable=true;
+                noSuccessLabelRun.page=dr;
+            }else if(a.equals("立即兑换")){
+                Ui pop=new Ui();
+                UiTest.row(pop,null,"全部商品",260).rect=new Rect(40,260,300,320);
+                UiTest.row(pop,null,"立即兑换",2070).clickable=true;
+                Ui.Node ub=UiTest.row(pop,null,"去使用",1420);
+                ub.clickable=true;ub.rect=new Rect(300,1400,780,1500);
+                noSuccessLabelRun.page=pop;
+            }else if(a.equals("去使用")){
+                Ui ord=page("订单详情");
+                UiTest.row(ord,null,"立即使用",1600).rect=new Rect(300,1580,780,1680);
+                noSuccessLabelRun.page=ord;
+            }else if(a.equals("立即使用")){
+                noSuccessLabelRun.page=page("已使用");
+            }
+        };
+        noSuccessLabelRun.runAutoRedeem();
+        ok(noSuccessLabelRun.taps==4&&State.lastRedeemSummary(noSuccessLabelRun.store).contains("成功兑换 QQ超级会员1天卡"));
+
+        // 7) Order detail renders header before bottom CTA, and static "使用规则" contains "绑定账号":
+        // must wait for "立即使用" and NOT false-abort on the static rule text.
+        int[] orderFrames={0};
+        Replay delayedCtaRun=new Replay(){
+            @Override Ui snapshot(){
+                if(page!=null&&page.contains("订单详情")&&!page.has("立即使用")&&!page.has("已使用")&&orderFrames[0]++>=1){
+                    UiTest.row(page,null,"本商品为虚拟商品，使用积分兑换成功后，需前往「奖品记录」页绑定账号使用。",1600);
+                    UiTest.row(page,null,"立即使用",2180).rect=new Rect(300,2140,780,2240);
+                }
+                return super.snapshot();
+            }
+        };
+        delayedCtaRun.dm.widthPixels=1080;delayedCtaRun.dm.heightPixels=2400;delayedCtaRun.dm.density=3;
+        State.setAutoRedeemEnabled(delayedCtaRun.store,true);
+        State.setRedeemItems(delayedCtaRun.store,Collections.singleton("QQ超级会员1天卡"));
+        delayedCtaRun.page=mallTop.get();
+        delayedCtaRun.onAction=a->{
+            if(a.equals("兑换")){
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                UiTest.row(dr,r,"QQ超级会员1天卡",1160);
+                UiTest.row(dr,r,"10000",1300);
+                UiTest.row(dr,r,"立即兑换",2070).clickable=true;
+                delayedCtaRun.page=dr;
+            }else if(a.equals("立即兑换")){
+                Ui pop=new Ui();
+                UiTest.row(pop,null,"兑换成功",1120).rect=new Rect(360,1100,720,1160);
+                UiTest.row(pop,null,"去使用",1420).rect=new Rect(300,1400,780,1500);
+                delayedCtaRun.page=pop;
+            }else if(a.equals("去使用")){
+                orderFrames[0]=0;
+                delayedCtaRun.page=page("订单详情");
+            }else if(a.equals("立即使用")){
+                delayedCtaRun.page=page("已使用");
+            }
+        };
+        delayedCtaRun.runAutoRedeem();
+        ok(delayedCtaRun.taps==4&&State.lastRedeemSummary(delayedCtaRun.store).contains("成功兑换 QQ超级会员1天卡"));
+
+        // 8) Unbound order detail renders delayed "请先绑定权益账号" -> detects binding needed & saves pending notice.
+        int[] bindFrames={0};
+        Replay bindRun=new Replay(){
+            @Override Ui snapshot(){
+                if(page!=null&&page.contains("订单详情")&&!page.has("请先绑定权益账号")&&bindFrames[0]++>=1){
+                    UiTest.row(page,null,"请先绑定权益账号",2200).rect=new Rect(300,2160,780,2260);
+                }
+                return super.snapshot();
+            }
+        };
+        bindRun.dm.widthPixels=1080;bindRun.dm.heightPixels=2400;bindRun.dm.density=3;
+        State.setAutoRedeemEnabled(bindRun.store,true);
+        State.setRedeemItems(bindRun.store,Collections.singleton("QQ超级会员1天卡"));
+        bindRun.page=mallTop.get();
+        bindRun.onAction=a->{
+            if(a.equals("兑换")){
+                Ui dr=new Ui();
+                Ui.Node r=label(dr,"",0);
+                UiTest.row(dr,r,"QQ超级会员1天卡",1160);
+                UiTest.row(dr,r,"10000",1300);
+                UiTest.row(dr,r,"立即兑换",2070).clickable=true;
+                bindRun.page=dr;
+            }else if(a.equals("立即兑换")){
+                Ui pop=new Ui();
+                UiTest.row(pop,null,"兑换成功",1120).rect=new Rect(360,1100,720,1160);
+                UiTest.row(pop,null,"去使用",1420).rect=new Rect(300,1400,780,1500);
+                bindRun.page=pop;
+            }else if(a.equals("去使用")){
+                bindFrames[0]=0;
+                bindRun.page=page("订单详情");
+            }
+        };
+        bindRun.runAutoRedeem();
+        ok(State.lastRedeemSummary(bindRun.store).contains("手动绑定账号"));
     }
 
     public static void main(String[] args)throws Exception{
