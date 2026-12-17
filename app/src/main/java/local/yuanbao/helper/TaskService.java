@@ -15,8 +15,9 @@ public class TaskService extends AccessibilityService {
     private final Handler main=new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wake;
     static final long REWARD_INTERVAL_MS=1250;
-    private long lastRewardShot;
+    private long lastRewardShot,lastShotErrLog;
     private boolean lastRewardVisible,rewardInvalidated;
+    private RewardPattern.Hit lastRewardHit;
     private final BroadcastReceiver screenReceiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){if(Intent.ACTION_USER_PRESENT.equals(i.getAction())){
             Schedule.resume(c);if(!running)State.presentReport(c);
@@ -273,40 +274,73 @@ public class TaskService extends AccessibilityService {
             CountDownLatch done=new CountDownLatch(1);
             boolean[] match={false};
             boolean[] sampled={false};
+            String[] failReason={null};
+            int[] shotSize={0,0};
+            RewardPattern.Hit[] hitOut={null};
             onMain(()->{takeScreenshot(0,getMainExecutor(),new TakeScreenshotCallback(){
                 @Override public void onSuccess(ScreenshotResult result){
                     Bitmap hardware=null,software=null;
+                    android.hardware.HardwareBuffer buf=null;
                     try{
-                        hardware=Bitmap.wrapHardwareBuffer(result.getHardwareBuffer(),result.getColorSpace());
-                        if(hardware!=null){
+                        buf=result.getHardwareBuffer();
+                        if(buf!=null){
+                            hardware=Bitmap.wrapHardwareBuffer(buf,result.getColorSpace());
+                            if(hardware==null)hardware=Bitmap.wrapHardwareBuffer(buf,null);
+                        }
+                        if(hardware==null){
+                            failReason[0]="hardware=null";
+                        }else{
                             software=hardware.copy(Bitmap.Config.ARGB_8888,false);
                             final Bitmap pixels=software;
-                            if(pixels!=null){
-                                match[0]=RewardPattern.matches(pixels.getWidth(),pixels.getHeight(),pixels::getPixel);
+                            if(pixels==null){
+                                failReason[0]="software=null";
+                            }else{
+                                shotSize[0]=pixels.getWidth();
+                                shotSize[1]=pixels.getHeight();
+                                RewardPattern.Hit hit=RewardPattern.detect(pixels.getWidth(),pixels.getHeight(),pixels::getPixel);
+                                hitOut[0]=hit;
+                                lastRewardHit=hit;
+                                match[0]=hit!=null;
                                 sampled[0]=true;
                             }
                         }
-                    }catch(Exception ignored){}
-                    finally{
+                    }catch(Exception ex){
+                        failReason[0]=ex.getClass().getSimpleName()+":"+ex.getMessage();
+                    }finally{
                         if(software!=null)software.recycle();
                         if(hardware!=null)hardware.recycle();
-                        result.getHardwareBuffer().close();
+                        if(buf!=null)buf.close();
                         done.countDown();
                     }
                 }
-                @Override public void onFailure(int errorCode){done.countDown();}
+                @Override public void onFailure(int errorCode){
+                    failReason[0]="onFailure("+errorCode+")";
+                    done.countDown();
+                }
             });return null;});
-            if(done.await(3,TimeUnit.SECONDS)&&sampled[0]){
+            boolean finished=done.await(3,TimeUnit.SECONDS);
+            if(finished&&sampled[0]){
+                RewardPattern.Hit h=hitOut[0];
+                android.util.Log.d("YuanbaoHelper","rewardShot ok "+shotSize[0]+"x"+shotSize[1]
+                        +(h!=null?" hit=("+h.claimX+","+h.claimY+")/("+h.closeX+","+h.closeY+")":" miss"));
                 lastRewardVisible=match[0];
                 rewardInvalidated=false;
                 return lastRewardVisible;
+            }
+            String reason=!finished?"timeout":(failReason[0]!=null?failReason[0]:"unknown");
+            android.util.Log.w("YuanbaoHelper","rewardShot fail "+reason);
+            long nowMs=SystemClock.uptimeMillis();
+            if(nowMs-lastShotErrLog>=15000){
+                lastShotErrLog=nowMs;
+                State.log(this,"截图诊断："+reason);
             }
             if(!lastRewardVisible)return false;
         }
         rewardInvalidated=true;
         throw new IllegalStateException("奖励弹窗截图核验失败，暂停操作");
     }
-    void clearRewardCache(){rewardInvalidated=true;}
+    void clearRewardCache(){rewardInvalidated=true;lastRewardHit=null;}
+    RewardPattern.Hit rewardHit(){return lastRewardHit;}
     <T>T onMain(Callable<T> action)throws Exception{
         if(Looper.myLooper()==Looper.getMainLooper())return action.call();
         FutureTask<T> f=new FutureTask<>(action);main.post(f);

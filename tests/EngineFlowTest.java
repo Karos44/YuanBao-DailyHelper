@@ -1072,6 +1072,72 @@ public class EngineFlowTest {
         };
         bindRun.runAutoRedeem();
         ok(State.lastRedeemSummary(bindRun.store).contains("手动绑定账号"));
+
+        // 9) Daily task reward popup ("开心收下" pill over Growth Center + background "去使用" reminder) must tap "开心收下" directly.
+        Replay rewardClaim=new Replay();
+        rewardClaim.dm.widthPixels=1080;rewardClaim.dm.heightPixels=2400;rewardClaim.dm.density=3;
+        Ui rp=new Ui();
+        label(rp,"每日问元宝",300);
+        label(rp,"去使用",420);
+        label(rp,"恭喜获得 +1500积分",760);
+        Ui.Node pill=label(rp,"",1100);
+        pill.clickable=true;pill.rect=new Rect(200,1080,880,1200);
+        Ui.Node claimTxt=UiTest.row(rp,pill,"开心收下",1115);
+        claimTxt.rect=new Rect(450,1115,630,1165);
+        label(rp,"关闭",1320);
+        rewardClaim.page=rp;
+        rewardClaim.onAction=a->{
+            if(a.equals("开心收下"))rewardClaim.page=page("每日问元宝得积分");
+        };
+        ok(rewardClaim.dismissOverlays()&&rewardClaim.taps==1&&rewardClaim.backs==0);
+
+        // 10) Dynamic RewardPattern.Hit coordinates tap measured claim button on streak 1 and close X on streak 2.
+        List<Float> hitY=new ArrayList<>();
+        RewardPattern.Pixels syntheticDark=(x,y)->{
+            if(x>=280&&x<=800&&y>=1480&&y<=1600)return Math.abs(x-540)<=70?0xFF101010:0xFF00FD83;
+            if(Math.abs(x-540)<=2&&Math.abs(y-1820)<=10)return 0xFFFFFFFF;
+            if(x>=170&&x<=910&&y>=700&&y<=1680)return 0xFF1A1A1A;
+            return 0xFF090A0A;
+        };
+        RewardPattern.Hit measured=RewardPattern.detect(1080,2400,syntheticDark);
+        Replay hitRun=new Replay(){
+            @Override boolean rewardVisible(){return page!=null&&!page.welfare();}
+            @Override RewardPattern.Hit rewardHit(){return measured;}
+            @Override boolean gesture(float x,float y,float x2,float y2,long ms)throws Exception{
+                hitY.add(y);
+                return super.gesture(x,y,x2,y2,ms);
+            }
+        };
+        hitRun.dm.widthPixels=1080;hitRun.dm.heightPixels=2400;hitRun.dm.density=3;
+        hitRun.page=page("活动小窗");
+        ok(hitRun.dismissOverlays()&&hitRun.dismissOverlays());
+        ok(hitY.size()==2&&Math.abs(hitY.get(0)-measured.claimY)<2&&Math.abs(hitY.get(1)-measured.closeY)<2);
+
+        // 11) sameTemplate() must never confuse Growth Center for template detail and must re-enter Growth Center if chatReady.
+        boolean[] openedChatSend={false};
+        int[] reenters={0};
+        Replay tplGuard=new Replay();
+        tplGuard.dm.widthPixels=1080;tplGuard.dm.heightPixels=2400;tplGuard.dm.density=3;
+        tplGuard.page=editor("抽屉页入口");
+        label(tplGuard.page,"成长中心",2200).rect=new Rect(320,2180,580,2260);
+        tplGuard.onAction=a->{
+            if(a.equals("成长中心")){
+                reenters[0]++;
+                Ui g=growthHome.get();
+                UiTest.row(g,null,"做同款",1500).rect=new Rect(200,1480,420,1560);
+                Ui.Node decoy=UiTest.add(g,"","","android.widget.Button",2100);
+                decoy.clickable=true;decoy.rect=new Rect(820,2050,960,2150);
+                tplGuard.page=g;
+            }else if(a.equals("做同款")){
+                tplGuard.page=page("模版细节");
+                Ui.Node s=UiTest.add(tplGuard.page,"","","android.widget.Button",2100);
+                s.clickable=true;s.rect=new Rect(820,2050,960,2150);
+            }else if(a.isEmpty()||a.equals("unmatched")){
+                openedChatSend[0]=true;
+            }
+        };
+        tplGuard.sameTemplate();
+        ok(reenters[0]==1&&openedChatSend[0]);
     }
 
     public static void main(String[] args)throws Exception{

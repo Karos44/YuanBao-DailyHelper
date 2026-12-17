@@ -944,6 +944,21 @@ public class UiTest {
         row(boundOrder,null,"请先绑定权益账号",2220).clickable=true;
         ok(boundOrder.orderNeedsBinding());
 
+        // Pill-shaped "开心收下" parent (~11x text area) must pass safeCloseTarget while oversized banners remain rejected;
+        // reward popup over Growth Center with a background "去使用" is dismissed outside redeem flow (inRedeemFlow=false).
+        Ui claimPopup=new Ui();
+        row(claimPopup,null,"每日问元宝",300);
+        row(claimPopup,null,"去使用",420);
+        row(claimPopup,null,"恭喜获得 +1500积分",760);
+        Ui.Node claimPill=row(claimPopup,null,"",1100);
+        claimPill.clickable=true;claimPill.rect=new Rect(200,1080,880,1200);
+        Ui.Node claimText=row(claimPopup,claimPill,"开心收下",1115);
+        claimText.rect=new Rect(450,1115,630,1165);
+        row(claimPopup,null,"关闭",1320);
+        ok(Ui.safeCloseTarget(claimText,1080,2400));
+        ok(claimPopup.findRewardCloseButton(false)==claimText&&claimPopup.hasRewardPopupText(false));
+        ok(claimPopup.findRewardCloseButton(true)==null&&!claimPopup.hasRewardPopupText(true));
+
         System.out.println(checks+" UI self-healing & skill-discovery checks passed");
     }
 }

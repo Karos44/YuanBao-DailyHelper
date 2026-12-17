@@ -389,10 +389,12 @@ final class Ui {
     private boolean rewardMessage(){
         return containsAny("恭喜获得","恭喜完成","签到成功","领取成功","开心收下")||has("任务完成")||has("开启签到提醒");
     }
-    boolean hasRewardPopupText(){
-        if(camera()||mallPage()||has("去使用")||has("立即兑换")||contains("兑换成功")||orderDetailPage())return false;
-        if(has("开启签到提醒"))return true;
-        return !welfare()&&rewardMessage();
+    boolean hasRewardPopupText(){return hasRewardPopupText(true);}
+    boolean hasRewardPopupText(boolean inRedeemFlow){
+        if(camera()||mallPage()||has("立即兑换"))return false;
+        if(inRedeemFlow&&(has("去使用")||contains("兑换成功")||orderDetailPage()))return false;
+        if(has("开启签到提醒")||containsAny("开心收下","恭喜获得","恭喜完成","签到成功","领取成功"))return true;
+        return !welfare()&&has("任务完成");
     }
     static boolean safeCloseTarget(Node n,int width,int height){
         if(!n.onScreen(width,height)||promotional(n))return false;
@@ -400,23 +402,28 @@ final class Ui {
         if(area>limit)return false;
         if(n.clickable)return true;
         int depth=0;
+        int maxBtnH=Math.max(220,Math.round(height*0.14f));
         for(Node p=n.parent;p!=null;p=p.parent){
             depth++;
             if(!p.clickable)continue;
+            long pArea=(long)p.rect.width()*p.rect.height();
             return depth<=2&&p.shown()&&!promotional(p)&&
-                    (long)p.rect.width()*p.rect.height()<=Math.min(limit,4*area);
+                    pArea<=Math.min(limit,24L*area)&&
+                    p.rect.height()<=maxBtnH&&p.rect.width()<=Math.round(width*0.88f);
         }
         // Flat WebView snapshots can expose just the label and no clickable parent.
         return true;
     }
-    Node findRewardCloseButton(){
-        if(camera()||has("去使用")||has("立即兑换")||contains("兑换成功")||orderDetailPage())return null;
+    Node findRewardCloseButton(){return findRewardCloseButton(true);}
+    Node findRewardCloseButton(boolean inRedeemFlow){
+        if(camera()||has("立即兑换"))return null;
+        if(inRedeemFlow&&(has("去使用")||contains("兑换成功")||orderDetailPage()))return null;
         boolean guide=(contains("新版本")&&contains("立即更新"))||
                 containsAny("新功能","青少年模式","未成年人模式","无水印保存功能","产物挪到这里");
         if(!guide&&!rewardMessage())return null;
         String[] labels=guide
             ?new String[]{"暂不更新","以后再说","下次再说","我知道了","知道了","跳过","关闭","取消","close"}
-            :new String[]{"close","关闭","开心收下","我知道了","知道了","收下"};
+            :new String[]{"开心收下","收下","我知道了","知道了","close","关闭"};
         for(String label:labels){
             for(boolean desc:new boolean[]{false,true}){
                 for(Node n:findAll(label,desc))if(!promotional(n))return n;
@@ -1378,7 +1385,9 @@ final class Ui {
             try{for(int level=0;p!=null&&level<(closing?3:6);level++){
                 if(closing&&level>0){
                     Rect parent=new Rect();p.getBoundsInScreen(parent);
-                    if((long)parent.width()*parent.height()>4L*r.width()*r.height())return false;
+                    if((long)parent.width()*parent.height()>24L*r.width()*r.height()||
+                            parent.height()>Math.max(240,r.height()*5)||
+                            parent.width()>Math.max(960,r.width()*10))return false;
                     if(!value(p.getText()).isEmpty()&&!value(p.getText()).equals(target.text))return false;
                     if(!value(p.getContentDescription()).isEmpty()&&!value(p.getContentDescription()).equals(target.desc))return false;
                 }

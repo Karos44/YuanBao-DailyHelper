@@ -1,5 +1,6 @@
 import local.yuanbao.helper.Accounts;
 import local.yuanbao.helper.MallCatalog;
+import local.yuanbao.helper.RewardPattern;
 import local.yuanbao.helper.Rules;
 import local.yuanbao.helper.Updater;
 import java.util.*;
@@ -90,6 +91,49 @@ public class RulesTest {
         ok(Rules.countTaskSections("趣问元宝得积分 点击查看趣味内容 (0/2)")==1);
         ok(Rules.countTaskSections("问元宝得积分 趣问元宝得积分")==2);
         ok(Rules.isSingleSectionClaimed("趣问元宝得积分 已领取"));
+
+        // Resolution- & theme-independent RewardPattern checks (16:9, 19.5:9, 20:9; dark + light; negative canvases).
+        for(int[] cfg:new int[][]{{720,1280,1},{1080,2340,0},{1080,2400,1}}){
+            final int sw=cfg[0],sh=cfg[1];
+            final boolean dark=cfg[2]==1;
+            final int btnL=(int)(sw*0.26),btnR=(int)(sw*0.74);
+            final int btnT=(int)(sh*0.60),btnB=(int)(sh*0.65);
+            final int cardL=(int)(sw*0.16),cardR=(int)(sw*0.84),cardT=(int)(sh*0.30),cardB=(int)(sh*0.70);
+            final int closeY=(int)(sh*0.76);
+            RewardPattern.Pixels synthetic=(x,y)->{
+                if(x>=btnL&&x<=btnR&&y>=btnT&&y<=btnB){
+                    if(Math.abs(x-sw/2)<=sw/16)return 0xFF101010;
+                    return dark?0xFF00FD83:0xFF10B058;
+                }
+                if(Math.abs(x-sw/2)<=2&&Math.abs(y-closeY)<=8)return 0xFFFFFFFF;
+                if(x>=cardL&&x<=cardR&&y>=cardT&&y<=cardB)return dark?0xFF1A1A1A:0xFFFFFFFF;
+                return dark?0xFF090A0A:0xFF606060;
+            };
+            RewardPattern.Hit hit=RewardPattern.detect(sw,sh,synthetic);
+            ok(hit!=null&&Math.abs(hit.claimY-(btnT+btnB)/2)<=4&&Math.abs(hit.closeY-closeY)<=4);
+            ok(RewardPattern.detect(sw,sh,(x,y)->dark?0xFF121212:0xFFFFFFFF)==null);
+        }
+
+        // Dark popup with bright dimmed photo thumbnail (lum~50) beside btnMidY must still match.
+        {
+            final int sw=1080,sh=2400;
+            final int btnL=(int)(sw*0.26),btnR=(int)(sw*0.74),btnT=(int)(sh*0.62),btnB=(int)(sh*0.67);
+            final int cardL=(int)(sw*0.16),cardR=(int)(sw*0.84),cardT=(int)(sh*0.30),cardB=(int)(sh*0.71);
+            final int closeY=(int)(sh*0.76);
+            RewardPattern.Pixels brightThumbBackdrop=(x,y)->{
+                if(x>=btnL&&x<=btnR&&y>=btnT&&y<=btnB){
+                    if(Math.abs(x-sw/2)<=sw/16)return 0xFF101010;
+                    return 0xFF00FD83;
+                }
+                if(Math.abs(x-sw/2)<=2&&Math.abs(y-closeY)<=8)return 0xFFFFFFFF;
+                if(x>=cardL&&x<=cardR&&y>=cardT&&y<=cardB)return 0xFF1A1A1A;
+                if(y>=btnT-60&&y<=btnB+60)return 0xFF462E23; // rgb(70,46,35), luma=50 > dark card 26
+                return 0xFF090A0A;
+            };
+            RewardPattern.Hit hit=RewardPattern.detect(sw,sh,brightThumbBackdrop);
+            ok(hit!=null&&Math.abs(hit.claimY-(btnT+btnB)/2)<=4&&Math.abs(hit.closeY-closeY)<=4);
+        }
+
         System.out.println(checks+" schedule/progress checks passed");
     }
 }

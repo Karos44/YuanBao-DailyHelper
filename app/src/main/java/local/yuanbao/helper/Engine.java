@@ -30,7 +30,7 @@ class Engine {
     private static final long ACCOUNT_MS=14*60_000L,TASK_MS=3*60_000L;
     private long deadline,taskDeadline=Long.MAX_VALUE;
     private long nullSince=-1;
-    private boolean inDismissOverlays,inPressBack,overlayBlocked;
+    private boolean inDismissOverlays,inPressBack,overlayBlocked,inRedeemFlow;
     private String lastTemplateTitle="";
     private boolean awaitingExternalAuth=false;
     private long lastBringForwardMs=-5500;
@@ -54,6 +54,7 @@ class Engine {
     boolean unlocked(){return State.unlocked(context);}
     Ui snapshot()throws Exception{return Ui.read(service);}
     boolean rewardVisible()throws Exception{return service.rewardVisible();}
+    RewardPattern.Hit rewardHit(){return service==null?null:service.rewardHit();}
     void clearRewardCache(){service.clearRewardCache();}
     void bringForward()throws Exception{service.bringYuanbaoForward();}
     String lastActivity(){return service.lastActivity;}
@@ -112,15 +113,15 @@ class Engine {
         if(inDismissOverlays||inPressBack||awaitingExternalAuth||u==null)return false;
         inDismissOverlays=true;
         try{
-            if(u.has("去使用")||u.has("立即兑换")||u.contains("兑换成功")||u.orderDetailPage()){
+            if(inRedeemFlow&&(u.has("去使用")||u.has("立即兑换")||u.contains("兑换成功")||u.orderDetailPage())){
                 overlayStreak=0;
                 overlayBlocked=false;
                 overlayMutedUntil=Long.MIN_VALUE;
                 return false;
             }
-            Ui.Node close=u.findRewardCloseButton();
+            Ui.Node close=u.findRewardCloseButton(inRedeemFlow);
             boolean shot=close==null&&rewardVisible();
-            if(close==null&&!shot&&!u.hasRewardPopupText()){
+            if(close==null&&!shot&&!u.hasRewardPopupText(inRedeemFlow)){
                 overlayStreak=0;
                 overlayBlocked=false;
                 overlayMutedUntil=Long.MIN_VALUE;
@@ -145,16 +146,22 @@ class Engine {
                 DisplayMetrics dm=metrics();
                 if(!Ui.safeCloseTarget(close,dm.widthPixels,dm.heightPixels)){
                     pressBack();
-                }else if(overlayStreak==1||!tapNative(close,true))tapFresh(close,70);
-            }else if(shot&&overlayStreak==1){
+                }else if(overlayStreak==1){
+                    tapFresh(close,95);
+                }else if(!tapNative(close,true)){
+                    tapFresh(close,110);
+                }
+            }else if(shot&&(overlayStreak==1||(overlayStreak==2&&rewardHit()!=null))){
                 Ui latest=read();
                 if(latest==null||!latest.stableDescribe().equals(u.stableDescribe())){
                     // The background changed. Discard the coordinates and resample before proceeding.
                     overlayBlocked=true;
                 }else{
                     DisplayMetrics dm=metrics();
-                    float x=dm.widthPixels*.5f,y=dm.heightPixels*(1252f/1600);
-                    if(!gesture(x,y,x,y,70))log("奖励关闭手势未完成");
+                    RewardPattern.Hit hit=rewardHit();
+                    float x=hit!=null?(overlayStreak==1?hit.claimX:hit.closeX):dm.widthPixels*.5f;
+                    float y=hit!=null?(overlayStreak==1?hit.claimY:hit.closeY):dm.heightPixels*(1213f/1600);
+                    if(!gesture(x,y,x,y,95))log("奖励关闭手势未完成");
                 }
             }else pressBack();
             clearRewardCache();
@@ -477,11 +484,11 @@ class Engine {
                     drawerClickTries++;
                     if(drawerClickTries==1){
                         log("进入福利中心：点击侧边栏入口");
-                        tap(entry);sleep(800);continue;
+                        tap(entry);clearRewardCache();sleep(800);continue;
                     }else if(drawerClickTries==2){
                         log("进入福利中心：侧边栏入口未跳转（"+entry.brief()+"），改用无障碍点击");
                         if(!tapNative(entry))tapGesture(entry);
-                        sleep(800);continue;
+                        clearRewardCache();sleep(800);continue;
                     }else{
                         log("页面恢复：侧边栏入口多次点击无响应（"+entry.brief()+"），关闭侧边栏重试");
                         drawerClickTries=0;
@@ -498,7 +505,7 @@ class Engine {
                 if(pill!=null&&pillTries<2){
                     pillTries++;
                     log("进入福利中心：点击主页入口");
-                    tap(pill);sleep(800);continue;
+                    tap(pill);clearRewardCache();sleep(800);continue;
                 }
                 if(stuckCount>=2){
                     log("页面恢复：侧边栏无响应，返回上一页重试");
@@ -511,7 +518,7 @@ class Engine {
             if(backWelfare==null)backWelfare=u.either("返回福利中心");
             if(backWelfare!=null){
                 log("进入福利中心：点击返回福利中心");
-                tap(backWelfare);sleep(800);continue;
+                tap(backWelfare);clearRewardCache();sleep(800);continue;
             }
             if(stuckCount>=5){
                 throw new IllegalStateException("页面持续无变化，已自动中止（停留在："+lastPage+"）");
@@ -1132,6 +1139,12 @@ class Engine {
                 if(dismissOverlays())continue;
                 Ui u=waitPage(5000);
                 if(u==null)continue;
+                if(!u.welfare()){
+                    center(false);
+                    resetTop=false;
+                    moves=0;
+                    continue;
+                }
                 List<Ui.Node> candidates=new ArrayList<>();
                 for(Ui.Node n:u.nodes){
                     if(!n.shown()||Ui.promotional(n))continue;
@@ -1188,7 +1201,7 @@ class Engine {
             Ui.Node sendBtn=null;
             while(now()<end){
                 detail=waitPage(5000);
-                if(detail!=null){
+                if(detail!=null&&!detail.welfare()){
                     sendBtn=detail.findTemplateSendButton(dm.widthPixels,dm.heightPixels);
                     if(sendBtn!=null)break;
                 }
@@ -1583,7 +1596,10 @@ class Engine {
             State.setLastRedeemSummary(context,"未勾选商品");
             return;
         }
-        log("积分兑换：正在核对商城余额与勾选商品状态…");
+        boolean prevRedeem=inRedeemFlow;
+        inRedeemFlow=true;
+        try{
+            log("积分兑换：正在核对商城余额与勾选商品状态…");
         Ui mall=openMall();
         DisplayMetrics dm=metrics();
         int balance=mall.readPoints(dm.heightPixels);
@@ -1666,6 +1682,7 @@ class Engine {
         String summary=(balance>=0?"余 "+balance+" 积分 · ":"")+String.join("、",parts);
         State.setLastRedeemSummary(context,summary);
         log("商城状态核对完成："+summary);
+        }finally{inRedeemFlow=prevRedeem;}
     }
 
     /** Dismisses a confirmation drawer or redeem-success modal without leaving the mall when possible. */
@@ -1735,7 +1752,10 @@ class Engine {
             State.setLastRedeemSummary(context,"未勾选商品");
             return;
         }
-        log("积分兑换：开始检查余额与目标清单（共 "+targets.size()+" 项，按低价优先）");
+        boolean prevRedeem=inRedeemFlow;
+        inRedeemFlow=true;
+        try{
+            log("积分兑换：开始检查余额与目标清单（共 "+targets.size()+" 项，按低价优先）");
         Ui mall=openMall();
         DisplayMetrics dm=metrics();
         int balance=mall.readPoints(dm.heightPixels);
@@ -2043,6 +2063,7 @@ class Engine {
             State.setLastRedeemSummary(context,msg);
             log("积分兑换结束："+msg);
         }
+        }finally{inRedeemFlow=prevRedeem;}
     }
 
     // ==================== Account Recognition & Switching ====================
