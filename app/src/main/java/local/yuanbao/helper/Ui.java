@@ -208,7 +208,7 @@ final class Ui {
         Node best=null;
         for(Node n:nodes){
             if(!n.shown()||n.rect.top<minTop)continue;
-            if(Rules.normalized(n.text).equals("福利中心")||Rules.normalized(n.desc).equals("福利中心")){
+            if(Rules.isWelfareLabel(n.text)||Rules.isWelfareLabel(n.desc)){
                 if(best==null||n.rect.width()>best.rect.width())best=n;
             }
         }
@@ -216,8 +216,10 @@ final class Ui {
     }
     Node findSidebarWelfareEntry(int screenWidth,int screenHeight){
         LinkedHashMap<String,Node> uniq=new LinkedHashMap<>();
-        for(Node n:findAll("福利中心",false))uniq.put(n.rect.toShortString(),n);
-        for(Node n:findAll("福利中心",true))uniq.putIfAbsent(n.rect.toShortString(),n);
+        for(String label:new String[]{"成长中心","福利中心"}){
+            for(Node n:findAll(label,false))uniq.putIfAbsent(n.rect.toShortString(),n);
+            for(Node n:findAll(label,true))uniq.putIfAbsent(n.rect.toShortString(),n);
+        }
         Node best=null;
         for(Node n:uniq.values()){
             if(!n.onScreen(screenWidth,screenHeight))continue;
@@ -230,7 +232,9 @@ final class Ui {
             if(!n.onScreen(screenWidth,screenHeight))continue;
             if(best==null||(n.clickable&&!best.clickable)||(n.clickable==best.clickable&&n.rect.top<best.rect.top))best=n;
         }
-        return best!=null?best:either("福利中心");
+        if(best!=null)return best;
+        Node fallback=either("成长中心");
+        return fallback!=null?fallback:either("福利中心");
     }
     Node findDailyAskButton(){return findDailyAskButton(0,0);}
     Node findDailyAskButton(int screenWidth,int screenHeight){
@@ -238,7 +242,7 @@ final class Ui {
         for(Node n:nodes){
             if(!n.shown())continue;
             String t=Rules.normalized(n.text+" "+n.desc);
-            if((t.contains("每日问元宝")||t.contains("签到提醒")||t.contains("距本轮结束还有"))&&(dailyY<0||n.rect.top<dailyY))dailyY=n.rect.top;
+            if(Rules.matchesTask(t,"daily")&&(dailyY<0||n.rect.top<dailyY))dailyY=n.rect.top;
             if((t.contains("趣问元宝")||t.contains("点击查看趣味内容")||t.contains("做同款模版")||t.contains("试试大家都在玩的模版"))&&n.rect.top<funY)funY=n.rect.top;
         }
         if(dailyY<0)return null;
@@ -301,7 +305,7 @@ final class Ui {
     boolean drawerOpen(){
         if(minePage())return false;
         if(hasDrawerId())return true;
-        return either("福利中心")!=null
+        return (either("成长中心")!=null||either("福利中心")!=null)
             &&(either("创建分组")!=null||either("成果空间")!=null||either("批量操作")!=null||(either("搜索")!=null&&either("抽屉页入口")==null));
     }
     boolean visitorHome(){
@@ -347,8 +351,12 @@ final class Ui {
         if(drawerOpen()||mallPage()||orderDetailPage())return false;
         return welfareTasks()||(has("兑换商城")&&has("奖品记录")&&contains("规则"));
     }
+    private boolean hasDailyTitle(){
+        for(Node n:nodes)if(n.shown()&&(Rules.matchesDailyTitle(Rules.normalized(n.text))||Rules.matchesDailyTitle(Rules.normalized(n.desc))))return true;
+        return false;
+    }
     private boolean welfareTasks(){
-        return containsAny("当日凌晨0点更新任务","每日问元宝","做同款模版得积分","试试大家都在玩的模版",
+        return hasDailyTitle()||containsAny("当日凌晨0点更新任务","探索更多任务","做同款模版得积分","试试大家都在玩的模版",
                 "趣问元宝","点击查看趣味内容","使用写作能力生成结果","拍摄题目生成结果","使用P图能力生成结果");
     }
     // The daily sign-in card can be visible while the wallet is still above the viewport.
@@ -364,7 +372,7 @@ final class Ui {
         return best;
     }
     boolean atWelfareTop(){
-        return contains("每日问元宝")||contains("签到提醒");
+        return hasDailyTitle()||contains("签到提醒");
     }
     boolean camera(){return contains("案例演示")||contains("请平行于纸面拍摄")||contains("点击照亮")||sampleReady();}
     private boolean rewardMessage(){
@@ -410,7 +418,11 @@ final class Ui {
         return false;
     }
     boolean hasTaskMarker(String id){
-        return containsAny(Rules.markersFor(id));
+        for(Node n:nodes){
+            if(!n.shown())continue;
+            if(Rules.matchesTask(Rules.normalized(n.text),id)||Rules.matchesTask(Rules.normalized(n.desc),id))return true;
+        }
+        return false;
     }
     Node section(String anchor){
         List<Node> matches=new ArrayList<>();
@@ -475,11 +487,9 @@ final class Ui {
     private static String sectionId(String normalized){
         String id=null;
         for(String candidate:Rules.IDS){
-            for(String marker:Rules.markersFor(candidate)){
-                if(!normalized.contains(marker))continue;
-                if(id!=null)return null;
-                id=candidate;break;
-            }
+            if(!Rules.matchesTask(normalized,candidate))continue;
+            if(id!=null)return null;
+            id=candidate;
         }
         return id;
     }
@@ -603,6 +613,10 @@ final class Ui {
                             &&n.rect.top-label.rect.bottom<=Math.max(48,n.rect.height())
                             &&Math.abs(label.rect.centerX()-n.rect.centerX())<=Math.max(label.rect.width(),n.rect.width())+48;
                     if(belowWallet)walletUnder=true;
+                }else if(header&&gap<n.rect.height()/2
+                        &&(t.equals("奖品记录")||d.equals("奖品记录")||t.equals("奖品记录>")||d.equals("奖品记录>")
+                        ||t.equals("兑换商城")||d.equals("兑换商城"))){
+                    walletGap=Math.min(walletGap,gap);
                 }
                 if(rewardContext(t+d))rewardGap=Math.min(rewardGap,gap);
             }

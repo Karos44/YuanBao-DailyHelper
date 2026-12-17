@@ -473,6 +473,51 @@ public class UiTest {
         ok(balanceDrawer.safeRedeem(balanceDrawer.either("立即兑换"),item,300000));
         row(balanceDrawer,priceParent,"200000积分",880);
         ok(!balanceDrawer.safeRedeem(balanceDrawer.either("立即兑换"),item,300000));
+
+        // 5. Yuanbao 2.97.0 Growth Center: chat pill, drawer entry, header balance without "积分" text, and "问元宝得积分" vs "趣问元宝得积分".
+        Ui growthChat=new Ui();
+        add(growthChat,"","抽屉页入口","android.view.View",92);
+        add(growthChat,"","新建对话","android.view.View",92);
+        add(growthChat,"","","android.widget.EditText",2150);
+        Ui.Node growthPill=add(growthChat,"成长中心","","android.widget.TextView",2050);
+        ok(growthChat.chatReady()&&growthChat.findWelfarePill(2400)==growthPill);
+
+        Ui growthDrawer=new Ui();
+        add(growthDrawer,"成果空间","","android.widget.TextView",400);
+        Ui.Node sideGrowth=add(growthDrawer,"成长中心","","android.widget.TextView",520);
+        sideGrowth.rect=new Rect(120,520,380,580);
+        Ui.Node bgGrowthPill=add(growthDrawer,"成长中心","","android.widget.TextView",2050);
+        bgGrowthPill.rect=new Rect(350,2050,550,2110);
+        ok(growthDrawer.drawerOpen());
+        ok(growthDrawer.findSidebarWelfareEntry(1080,2400)==sideGrowth);
+
+        Ui growthPage=new Ui();
+        row(growthPage,null,"规则",120).rect=new Rect(960,120,1040,180);
+        row(growthPage,null,"25000",490).rect=new Rect(160,490,320,545);
+        row(growthPage,null,"奖品记录",490).rect=new Rect(500,490,660,545);
+        row(growthPage,null,"兑换商城",490).rect=new Rect(740,490,940,545);
+        Ui.Node dailyHeading=row(growthPage,null,"问元宝得积分",670);
+        row(growthPage,null,"倒计时3天 | 签到提醒",740);
+        Ui.Node dailyGo=row(growthPage,null,"去提问",690);
+        dailyGo.rect=new Rect(810,690,990,760);
+        row(growthPage,null,"趣问元宝得积分",1130);
+        row(growthPage,null,"点击查看趣味内容 (0/2)",1130);
+        Ui.Node funGo=row(growthPage,null,"去提问",1490);
+        funGo.rect=new Rect(200,1490,350,1545);
+        row(growthPage,null,"探索更多任务",1860);
+        row(growthPage,null,"当日凌晨0点更新任务",1860);
+        row(growthPage,null,"邀2名新用户得奖励",2000);
+        row(growthPage,null,"去邀请",2020);
+        ok(growthPage.welfare()&&!growthPage.mallPage()&&growthPage.atWelfareTop());
+        ok(growthPage.readPoints(2400)==25000);
+        ok(growthPage.findDailyAskButton(1080,2400)==dailyGo);
+        int[] growthDaily=growthPage.progressForId("daily");
+        int[] growthFun=growthPage.progressForId("fun");
+        ok(growthDaily!=null&&growthDaily[0]==0&&growthDaily[1]==1);
+        ok(growthFun!=null&&growthFun[0]==0&&growthFun[1]==2);
+        dailyGo.text="今日已完成";
+        int[] growthDailyDone=growthPage.progressForId("daily");
+        ok(growthDailyDone!=null&&growthDailyDone[0]==1&&growthDailyDone[1]==1);
     }
 
     public static void main(String[] args){

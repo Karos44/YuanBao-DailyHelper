@@ -2058,7 +2058,7 @@ public class MainActivity extends Activity {
         LinearLayout box=new LinearLayout(this);
         box.setPadding(dp(14),dp(14),dp(14),dp(14));
         box.setBackground(new AeroUi.GlassDrawable(dp(14),true));
-        TextView msg=tv("兑换「"+item+"」时检测到需要先绑定对应账号（如 QQ / 手机号），助手无法代替完成首次绑定。\n\n请先打开元宝 → 福利中心 → 奖品记录，手动完成一次绑定后再使用自动兑换。",13.5f,INK,cnFont,false);
+        TextView msg=tv("兑换「"+item+"」时检测到需要先绑定对应账号（如 QQ / 手机号），助手无法代替完成首次绑定。\n\n请先打开元宝 → 成长中心（旧版为福利中心） → 奖品记录，手动完成一次绑定后再使用自动兑换。",13.5f,INK,cnFont,false);
         msg.setLineSpacing(dp(4),1f);
         box.addView(msg,new LinearLayout.LayoutParams(-1,-2));
 

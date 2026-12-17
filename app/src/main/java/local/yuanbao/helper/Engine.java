@@ -501,7 +501,8 @@ class Engine {
                 log("进入福利中心：打开侧边栏");
                 tap(drawer);sleep(600);continue;
             }
-            Ui.Node backWelfare=u.either("返回福利中心");
+            Ui.Node backWelfare=u.either("返回成长中心");
+            if(backWelfare==null)backWelfare=u.either("返回福利中心");
             if(backWelfare!=null){
                 log("进入福利中心：点击返回福利中心");
                 tap(backWelfare);sleep(800);continue;
@@ -1240,7 +1241,7 @@ class Engine {
                 for(Ui.Node n:ui.nodes){
                     if(!n.shown()||n.rect.top<=anchorBottom)continue;
                     String t=Rules.normalized(n.text+" "+n.desc);
-                    if(t.equals("换一波")||t.equals("每日任务")||t.contains("当日凌晨0点更新任务")){
+                    if(t.equals("换一波")||t.equals("每日任务")||t.equals("探索更多任务")||t.contains("当日凌晨0点更新任务")){
                         lowerBound=Math.min(lowerBound,n.rect.top+Math.round(8*screen.density));
                     }
                 }

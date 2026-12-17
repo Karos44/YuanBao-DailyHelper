@@ -9,7 +9,17 @@ public final class Rules {
     public static boolean sampleReady(String labels){String s=normalized(labels);return s.contains("用示例体验")&&s.contains("拍单题");}
     public static long windowScore(long area,boolean active,boolean focused){return area+(area>=10000?(active?2000000000L:focused?1000000000L:0):0);}
     public static boolean cardsBelowHeading(int headingBottom,int screenHeight){return screenHeight>0&&headingBottom>screenHeight*.65;}
-    public static boolean welfareEntry(String label){String s=normalized(label);return s.equals("福利中心")||s.equals("返回福利中心");}
+    public static boolean isWelfareLabel(String label){
+        String s=normalized(label);
+        return s.equals("福利中心")||s.equals("成长中心");
+    }
+    public static boolean isBackWelfareLabel(String label){
+        String s=normalized(label);
+        return s.equals("返回福利中心")||s.equals("返回成长中心");
+    }
+    public static boolean welfareEntry(String label){
+        return isWelfareLabel(label)||isBackWelfareLabel(label);
+    }
     public static boolean isVideoTemplate(String text){
         String s=normalized(text).toLowerCase(java.util.Locale.ROOT);
         return s.contains("视频")||s.contains("code-to-video")||s.contains("video")||s.contains("运镜")||s.contains("分镜")||s.contains("动效");
@@ -78,14 +88,29 @@ public final class Rules {
         try{return progress(text);}catch(IllegalStateException e){return null;}
     }
 
+    public static boolean matchesDailyTitle(String norm){
+        if(norm==null||norm.isEmpty())return false;
+        if(norm.contains("每日问元宝"))return true;
+        // "趣问元宝得积分" contains "问元宝得积分", so reject a preceding "趣".
+        for(int at=norm.indexOf("问元宝得积分");at>=0;at=norm.indexOf("问元宝得积分",at+1)){
+            if(at==0||norm.charAt(at-1)!='趣')return true;
+        }
+        return false;
+    }
+
+    public static boolean matchesTask(String normalized,String id){
+        if(normalized==null||normalized.isEmpty())return false;
+        if("daily".equals(id)&&matchesDailyTitle(normalized))return true;
+        for(String marker:markersFor(id)){
+            if(normalized.contains(marker))return true;
+        }
+        return false;
+    }
+
     public static int countTaskSections(String text){
         String norm=normalized(text);
         int count=0;
-        for(String id:IDS){
-            for(String marker:markersFor(id)){
-                if(norm.contains(marker)){count++;break;}
-            }
-        }
+        for(String id:IDS)if(matchesTask(norm,id))count++;
         return count;
     }
 

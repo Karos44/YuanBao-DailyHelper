@@ -646,6 +646,98 @@ public class EngineFlowTest {
         ok(iconBack.backs==1&&iconBack.taps==1);
     }
 
+    static void growthCenter297()throws Exception{
+        class GrowthRun extends Replay {
+            boolean daily,fun,writing,photo,edit;
+            int step=0;
+            GrowthRun(){
+                dm.widthPixels=1080;dm.heightPixels=2400;dm.density=3;
+                renderChatHome();
+                onAction=this::handle;
+            }
+            void renderChatHome(){
+                step=0;
+                page=new Ui();
+                UiTest.add(page,"","抽屉页入口","android.view.View",120);
+                UiTest.add(page,"","新建对话","android.view.View",120);
+                UiTest.add(page,"","","android.widget.EditText",2150);
+                label(page,"成长中心",2050);
+            }
+            void renderGrowth(boolean scrolled){
+                step=scrolled?1:0;
+                page=new Ui();
+                label(page,"规则",120);
+                label(page,"25000",490).rect=new Rect(160,490,320,545);
+                label(page,"奖品记录",490).rect=new Rect(500,490,660,545);
+                label(page,"兑换商城",490).rect=new Rect(740,490,940,545);
+                if(!scrolled){
+                    label(page,"问元宝得积分",670);
+                    label(page,"倒计时3天 | 签到提醒",740);
+                    label(page,daily?"今日已完成":"去提问",690).rect=new Rect(810,690,990,760);
+                    label(page,"趣问元宝得积分",1130);
+                    label(page,"点击查看趣味内容 ("+(fun?"1/1":"0/1")+")",1130);
+                    label(page,"去提问",1490).rect=new Rect(200,1490,350,1545);
+                    label(page,"探索更多任务",1860);
+                    label(page,"当日凌晨0点更新任务",1860);
+                }else{
+                    label(page,"探索更多任务",320);
+                    label(page,"当日凌晨0点更新任务",320);
+                    label(page,"邀2名新用户得奖励",520);
+                    label(page,"去邀请",540);
+                    label(page,"使用写作能力生成结果，已完成 ("+(writing?"1/1":"0/1")+")",820);
+                    label(page,"去写作",840);
+                    label(page,"拍摄题目生成结果，已完成 ("+(photo?"1/1":"0/1")+")",1080);
+                    UiTest.add(page,"","去拍题","android.view.View",1100);
+                    label(page,"使用P图能力生成结果，已完成 ("+(edit?"1/1":"0/1")+")",1340);
+                    label(page,"去P图",1360);
+                }
+            }
+            void handle(String action){
+                switch(action){
+                    case "UP":renderGrowth(true);break;
+                    case "DOWN":renderGrowth(false);break;
+                    case "BACK":renderGrowth(false);break;
+                    case "成长中心":renderGrowth(false);break;
+                    case "去提问":
+                        if(page.welfare()&&step==0){
+                            // Distinguish daily ask (no learning turn needed) vs fun card: fun triggers after daily is done.
+                            if(!daily){page=editor("抽屉页入口");}
+                            else{page=editor("抽屉页入口");page.inputEditor().text="预填趣味问题";}
+                        }else{page=editor("抽屉页入口");}
+                        break;
+                    case "去写作":page=editor("选择写作类型");break;
+                    case "去拍题":page=page("案例演示");break;
+                    case "案例演示":
+                        page=page("用示例体验 拍单题");
+                        UiTest.add(page,"","拍摄","android.view.View",1800);break;
+                    case "拍摄":page=page("确认");break;
+                    case "确认":photo=true;renderGrowth(false);break;
+                    case "去P图":page=page("IP角色");break;
+                    case "IP角色":page=page("小番茄");break;
+                    case "小番茄":
+                        page=editor("智能P图");label(page,"小番茄",500);label(page,"胶片柔光",1200);break;
+                    case "胶片柔光":page.inputEditor().text="变为胶片柔光";break;
+                    case "发送":
+                        if(page.writingMode())writing=true;
+                        else if(page.photoEditor())edit=true;
+                        else if(page.chatReady()){
+                            if(!daily)daily=true;else fun=true;
+                        }else throw new AssertionError("Unexpected send");
+                        renderGrowth(false);break;
+                    case "":break;
+                    default:throw new AssertionError("Unexpected gesture "+action);
+                }
+            }
+        }
+        GrowthRun run=new GrowthRun();
+        Engine.Summary res=run.run(false);
+        ok(res.scanComplete&&res.completed==5&&res.skipped==1&&res.failed==0);
+        ok(run.daily&&run.fun&&run.writing&&run.photo&&run.edit);
+        ok(State.lastPoints(run.store)==25000);
+        ok(State.taskValue(run.store,"","same_template").contains("今日无此任务"));
+        ok(State.isTodayAllCompleted(run.store));
+    }
+
     public static void main(String[] args)throws Exception{
         fullRun();
         recovery();
@@ -657,6 +749,7 @@ public class EngineFlowTest {
         redemption();
         reports();
         pr2ReviewFixes();
+        growthCenter297();
         System.out.println(checks+" engine flow & account checks passed");
     }
 }

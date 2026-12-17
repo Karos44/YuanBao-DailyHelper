@@ -78,6 +78,17 @@ public class RulesTest {
         catch(IllegalStateException expected){checks++;}
         ok(Rules.progressOrNull("999999999999999999/3")==null);
         ok(Rules.progressOrNull("2/999999999999999999")==null);
+        // Growth Center (2.97.0) naming & daily-title boundary checks
+        ok(Rules.welfareEntry("成长中心"));
+        ok(Rules.welfareEntry("返回成长中心"));
+        ok(Rules.welfareEntry(" 返回\u00a0成长中心 "));
+        ok(!Rules.welfareEntry("请打开成长中心后重试"));
+        ok(Rules.matchesDailyTitle("问元宝得积分"));
+        ok(!Rules.matchesDailyTitle("趣问元宝得积分"));
+        ok(Rules.countTaskSections("问元宝得积分")==1);
+        ok(Rules.countTaskSections("趣问元宝得积分 点击查看趣味内容 (0/2)")==1);
+        ok(Rules.countTaskSections("问元宝得积分 趣问元宝得积分")==2);
+        ok(Rules.isSingleSectionClaimed("趣问元宝得积分 已领取"));
         System.out.println(checks+" schedule/progress checks passed");
     }
 }
