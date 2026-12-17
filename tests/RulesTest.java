@@ -68,6 +68,7 @@ public class RulesTest {
         ok(!Rules.isSingleSectionClaimed("每日问元宝 趣问元宝得积分 已领取 使用写作能力 使用P图能力"));
         ok(Updater.isNewer("v0.9.1","0.9.0"));
         ok(Updater.isNewer("v1.0.0","0.9.9"));
+        ok(Updater.isNewer("v1.0.60","1.0.51"));
         ok(!Updater.isNewer("v0.9.0","0.9.0"));
         ok(!Updater.isNewer("v0.8.9","0.9.0"));
         ok(Rules.countTaskSections("试试大家都在玩的模版 做同款 去拍题 拍摄题目生成结果")==2);
