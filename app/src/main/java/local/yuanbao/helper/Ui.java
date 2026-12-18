@@ -7,7 +7,7 @@ import java.util.*;
 final class Ui {
     static class Node {
         int windowId;
-        String text,desc,cls,id;boolean enabled,clickable,visible,hint,password,focused;Rect rect=new Rect();Node parent;
+        String text,desc,cls,id;boolean enabled,clickable,visible,hint,password,focused,scrollable;Rect rect=new Rect();Node parent;
         List<Node> children=new ArrayList<>();
         boolean visibleBox(){return visible&&rect.width()>0&&rect.height()>0&&rect.left>=0&&rect.top>=0;}
         boolean shown(){return enabled&&visibleBox();}
@@ -69,7 +69,7 @@ final class Ui {
         Node n=new Node();n.windowId=info.getWindowId();n.text=value(info.getText());n.desc=value(info.getContentDescription());
         n.cls=value(info.getClassName());n.id=info.getViewIdResourceName();n.parent=parent;
         n.focused=info.isFocused();n.hint=info.isShowingHintText();n.password=info.isPassword();
-        n.enabled=info.isEnabled();n.clickable=info.isClickable();n.visible=info.isVisibleToUser();info.getBoundsInScreen(n.rect);
+        n.enabled=info.isEnabled();n.clickable=info.isClickable();n.visible=info.isVisibleToUser();n.scrollable=info.isScrollable();info.getBoundsInScreen(n.rect);
         nodes.add(n);if(parent!=null)parent.children.add(n);
         for(int i=0;i<info.getChildCount();i++){AccessibilityNodeInfo child=info.getChild(i);if(child!=null){try{copy(child,n,depth+1);}finally{child.recycle();}}}
     }
@@ -326,7 +326,7 @@ final class Ui {
         return nick.startsWith("用户")&&has("登录");
     }
     boolean photoEditor(){
-        return has("智能P图")&&(has("精选")||contains("小番茄")||contains("胶片柔光")||contains("柔光特效")||contains("清透阳光"));
+        return has("智能P图")&&(has("精选")||contains("小番茄")||contains("胶片柔光")||contains("柔光特效")||contains("清透阳光")||has("实用工具")||has("点击添加创作素材"));
     }
     boolean writingMode(){
         return contains("选择写作类型")||(has("AI写作")&&!welfare());
@@ -1090,6 +1090,7 @@ final class Ui {
         final int start,w,h;
         final Set<String> visited=new HashSet<>();
         boolean scrolled;
+        int tabSwipes;
         String effect;
         int swipeY;
         PhotoPlan(int done,int width,int height){
@@ -1196,6 +1197,27 @@ final class Ui {
                 }
             }
             return null;
+        }
+        int tabBarY(Ui page){
+            if(!sheet(page))return 0;
+            Node editor=field(page);
+            if(editor==null)return 0;
+            int minTop=Math.max(0,editor.rect.top-Math.round(h*0.16f));
+            int maxBot=editor.rect.top+Math.round(h*0.02f);
+            for(Node n:page.nodes){
+                if(!n.visible||!n.scrollable)continue;
+                if(n.rect.top<minTop||n.rect.bottom>maxBot)continue;
+                if(n.rect.width()<w*0.6f||n.rect.height()<36||n.rect.height()>Math.round(h*0.14f))continue;
+                return n.rect.centerY();
+            }
+            for(Node n:page.nodes){
+                if(!n.visible||n.rect.top<minTop||n.rect.bottom>maxBot||n.rect.width()<=0||n.rect.height()<=0)continue;
+                String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+                for(String key:new String[]{"实用工具","模型","发型改造","美妆美颜","一键换装"}){
+                    if(t.equals(key)||d.equals(key))return n.rect.centerY();
+                }
+            }
+            return 0;
         }
         String photoText(String value){
             return Rules.normalized(value).replace("\ufffc","");

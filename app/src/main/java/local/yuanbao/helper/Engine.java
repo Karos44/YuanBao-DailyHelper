@@ -704,6 +704,34 @@ class Engine {
         throw new IllegalStateException("输入框写入失败");
     }
 
+    boolean appendTextPreservingChip(AccessibilityNodeInfo n,Ui.Node target,String text){
+        if(target.text.contains("\ufffc")){
+            if(n.isVisibleToUser()&&n.isEnabled()&&!n.isPassword()&&"android.widget.EditText".equals(Ui.value(n.getClassName()))){
+                Rect bounds=new Rect();
+                n.getBoundsInScreen(bounds);
+                if(n.getWindowId()==target.windowId&&bounds.equals(target.rect)&&(!target.focused||n.isFocused())){
+                    int len=Ui.value(n.getText()).length();
+                    Bundle sel=new Bundle();
+                    sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT,len);
+                    sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,len);
+                    n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION,sel);
+                    android.content.ClipboardManager cm=service.getSystemService(android.content.ClipboardManager.class);
+                    if(cm!=null){
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("photo_prompt",text));
+                        if(n.performAction(AccessibilityNodeInfo.ACTION_PASTE))return true;
+                    }
+                    return false;
+                }
+            }
+            for(int i=0;i<n.getChildCount();i++){
+                AccessibilityNodeInfo c=n.getChild(i);
+                if(c!=null){try{if(appendTextPreservingChip(c,target,text))return true;}finally{c.recycle();}}
+            }
+            return false;
+        }
+        return false;
+    }
+
     boolean setText(AccessibilityNodeInfo n,Ui.Node target,String text){
         if(n.isVisibleToUser()&&n.isEnabled()&&!n.isPassword()&&"android.widget.EditText".equals(Ui.value(n.getClassName()))){
             Rect bounds=new Rect();
@@ -1475,6 +1503,16 @@ class Engine {
                 sleep(450);
                 continue;
             }
+            if(plan.visited.isEmpty()&&plan.tabSwipes<2){
+                int tabY=plan.tabBarY(sheet);
+                if(tabY>0){
+                    plan.tabSwipes++;
+                    gesture(plan.w*.80f,tabY,plan.w*.25f,tabY,350);
+                    sleep(450);
+                    stableSince=0;
+                    continue;
+                }
+            }
             if(plan.canWrite(sheet)){
                 if(stableSince==0)stableSince=now();
                 if(now()-stableSince>=800){
@@ -1489,7 +1527,11 @@ class Engine {
                         boolean written=service.onMain(()->{
                             AccessibilityNodeInfo root=Ui.targetRoot(service);
                             if(root==null)return false;
-                            try{return TARGET.equals(Ui.value(root.getPackageName()))&&setText(root,target,plan.prompt());}
+                            try{
+                                if(!TARGET.equals(Ui.value(root.getPackageName())))return false;
+                                if(target.text.contains("\ufffc")&&appendTextPreservingChip(root,target,plan.prompt()))return true;
+                                return setText(root,target,plan.prompt());
+                            }
                             finally{root.recycle();}
                         });
                         if(!written)throw new IllegalStateException("P图输入框未接受修图指令");

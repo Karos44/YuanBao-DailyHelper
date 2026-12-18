@@ -141,6 +141,38 @@ public class UiTest {
         add(page,"开通会员","","android.widget.Button",650);
         ok(!plan.canWrite(page)&&plan.next(page)==null);
         ok(!plan.canWrite(null)&&!plan.ready(null)&&plan.next(null)==null);
+
+        // Yuanbao 2.98.0 Honor BSN-AN00: wide Hy Image3.5 preview pill pushes 精选 off-screen right.
+        Ui v298=new Ui();
+        add(v298,"","抽屉页入口","android.view.View",208).rect=new Rect(91,208,175,292);
+        add(v298,"智能P图","","android.widget.TextView",209).rect=new Rect(525,209,755,292);
+        add(v298,"","点击添加创作素材","android.view.View",729).rect=new Rect(1091,729,1161,799);
+        Ui.Node bar=add(v298,"","","android.view.View",1270);
+        bar.scrollable=true;bar.rect=new Rect(0,1270,1280,1410);
+        add(v298,"Hy Image3.5 preview","","android.widget.TextView",1305).rect=new Rect(161,1305,647,1375);
+        add(v298,"实用工具","","android.widget.TextView",1305).rect=new Rect(871,1305,1067,1375);
+        Ui.Node ed298=add(v298,"\ufffc","","android.widget.EditText",1459);
+        ed298.rect=new Rect(119,1459,1014,1627);
+        Ui.Node tomato298=add(v298,"小番茄","","android.widget.TextView",1506);
+        tomato298.rect=new Rect(203,1506,371,1580);
+        Ui.Node send298=add(v298,"","","android.widget.Button",1459);
+        send298.rect=new Rect(1025,1459,1193,1627);
+        ok(v298.photoEditor()&&!v298.chatReady());
+        v298.nodes.remove(tomato298);
+        ok(v298.photoEditor()&&!v298.chatReady());
+        v298.nodes.add(tomato298);
+        Ui.PhotoPlan p298=new Ui.PhotoPlan(0,1280,2788);
+        ok(p298.next(v298)==null&&p298.tabBarY(v298)==1340);
+        Ui.Node feat298=add(v298,"精选","","android.widget.TextView",1305);
+        feat298.rect=new Rect(27,1305,125,1375);
+        ok(p298.next(v298)==feat298);
+        Ui.Node fx0=add(v298,"胶片柔光","","android.widget.TextView",1148);fx0.rect=new Rect(359,1148,550,1198);
+        Ui.Node fx1=add(v298,"柔光特效","","android.widget.TextView",1148);fx1.rect=new Rect(634,1148,825,1198);
+        Ui.Node fx2=add(v298,"清透阳光","","android.widget.TextView",1148);fx2.rect=new Rect(909,1148,1100,1198);
+        ok(new Ui.PhotoPlan(0,1280,2788).next(v298)==fx0);
+        ok(new Ui.PhotoPlan(1,1280,2788).next(v298)==fx1);
+        ok(new Ui.PhotoPlan(2,1280,2788).next(v298)==fx2);
+        ok(p298.sendButton(v298,3.5f)==send298);
     }
     static Ui.Node row(Ui u,Ui.Node parent,String text,int y){
         Ui.Node n=add(u,text,"","android.view.View",y);
