@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" height="20" alt="License: MIT" style="display: inline-block; vertical-align: middle;" /></a>
   <a href="https://linux.do/"><img src="https://img.shields.io/badge/Community-LINUX%20DO-06B6D4?style=flat-square" height="20" alt="LINUX DO" style="display: inline-block; vertical-align: middle;" /></a>
   <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-A78BFA?style=flat-square" height="20" alt="Platform" style="display: inline-block; vertical-align: middle;" />
-  <img src="https://img.shields.io/badge/Target-腾讯元宝%202.97.0-06B6D4?style=flat-square" height="20" alt="Target App" style="display: inline-block; vertical-align: middle;" />
+  <img src="https://img.shields.io/badge/Target-腾讯元宝%202.98.0-06B6D4?style=flat-square" height="20" alt="Target App" style="display: inline-block; vertical-align: middle;" />
   <img src="https://img.shields.io/badge/Build-Native%20Java%20·%20Zero%20SDK-F59E0B?style=flat-square" height="20" alt="Native Java" style="display: inline-block; vertical-align: middle;" />
 </p>
 
