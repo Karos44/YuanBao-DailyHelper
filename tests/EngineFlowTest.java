@@ -43,7 +43,7 @@ public class EngineFlowTest {
         final DisplayMetrics dm=new DisplayMetrics();
         long time;
         Ui page;
-        int taps,backs,pulls,ups,downs;
+        int taps,backs,pulls,ups,altUps,downs;
         boolean reward,stopped;
         final List<String> logs=new ArrayList<>();
         Consumer<String> onAction=label->{};
@@ -65,6 +65,7 @@ public class EngineFlowTest {
         @Override void back(){if(++backs>50)throw new AssertionError("BACK loop");onAction.accept("BACK");}
         @Override void bringForward(){pulls++;onAction.accept("FOREGROUND");}
         @Override boolean tapNative(Ui.Node n,boolean closing){return false;}
+        @Override void swipeUpAlternate()throws Exception{altUps++;swipeUp();}
         @Override boolean tryTap(float x,float y)throws Exception{return gesture(x,y,x,y,65);}
         @Override boolean gesture(float x,float y,float x2,float y2,long ms)throws Exception{
             check();
@@ -1391,6 +1392,57 @@ public class EngineFlowTest {
         ok(redActions.contains("去兑换")&&redActions.contains("立即兑换"));
     }
 
+    static void bottomTaskScanResilience()throws Exception{
+        // 1) Normal swipeUp() stalls once on a carousel; unchanged>=1 switches to swipeUpAlternate() and reveals bottom 3 tasks.
+        Ui topFrame=new Ui();
+        label(topFrame,"兑换商城",80);label(topFrame,"奖品记录",120);label(topFrame,"规则",160);
+        label(topFrame,"问元宝得积分",250);label(topFrame,"今日已完成",300);
+        label(topFrame,"做同款模板得积分 (3/3)",600);
+        label(topFrame,"趣问元宝得积分 (3/3)",900);
+        Ui bottomFrame=new Ui();
+        label(bottomFrame,"探索更多任务",300);
+        label(bottomFrame,"使用写作能力生成结果 (0/3)",500);
+        label(bottomFrame,"拍摄题目生成结果 (0/3)",700);
+        label(bottomFrame,"使用P图能力生成结果 (0/3)",900);
+        Replay stalled=new Replay();
+        stalled.page=topFrame;
+        stalled.onAction=a->{if(stalled.altUps>=1)stalled.page=bottomFrame;};
+        Map<String,Engine.TaskInfo> m1=stalled.scanWelfare();
+        ok(stalled.altUps>=1&&m1.get("writing").present&&m1.get("photo_question").present&&m1.get("photo_edit").present);
+
+        // 2) Deep bottom settle fallback fires when main loop stops early without seeing any of the 3 bottom core tasks.
+        Replay earlyStop=new Replay(){
+            int altCalls;
+            @Override void swipeUpAlternate()throws Exception{
+                altCalls++;altUps++;
+                if(altCalls>=2)page=bottomFrame;
+                else onAction.accept("UP");
+            }
+        };
+        earlyStop.page=topFrame;
+        Map<String,Engine.TaskInfo> m2=earlyStop.scanWelfare();
+        ok(earlyStop.altUps>=2&&m2.get("writing").present&&m2.get("photo_question").present&&m2.get("photo_edit").present);
+
+        // 3) One-time mid-run rescan: initial scan misses bottom 3, daily runs, then writing triggers one rescan that finds all 3.
+        Ui initialOnlyDaily=new Ui();
+        label(initialOnlyDaily,"问元宝得积分",250);
+        label(initialOnlyDaily,"去提问",300).clickable=true;
+        Ui afterDailyWithBottom=new Ui();
+        label(afterDailyWithBottom,"问元宝得积分",250);
+        label(afterDailyWithBottom,"今日已完成",300);
+        label(afterDailyWithBottom,"使用写作能力生成结果 (1/1)",550);
+        label(afterDailyWithBottom,"拍摄题目生成结果 (1/1)",750);
+        label(afterDailyWithBottom,"使用P图能力生成结果 (1/1)",950);
+        boolean[] dailyRan={false};
+        Replay midRun=new Replay(){
+            @Override boolean runDaily(){dailyRan[0]=true;page=afterDailyWithBottom;return true;}
+        };
+        midRun.page=initialOnlyDaily;
+        Engine.Summary s3=midRun.run(false);
+        ok(dailyRan[0]&&s3.scanComplete&&s3.completed==4&&s3.failed==0);
+        ok(midRun.logs.stream().anyMatch(l->l.contains("复核未识别到的核心任务")));
+    }
+
     public static void main(String[] args)throws Exception{
         fullRun();
         recovery();
@@ -1405,6 +1457,7 @@ public class EngineFlowTest {
         growthCenter297();
         mergedAndExperience298();
         redesignedMall298();
+        bottomTaskScanResilience();
         System.out.println(checks+" engine flow & account checks passed");
     }
 }

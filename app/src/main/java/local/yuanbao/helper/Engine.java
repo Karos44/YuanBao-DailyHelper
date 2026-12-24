@@ -347,13 +347,21 @@ class Engine {
 
     void swipeUp()throws Exception{swipe(true);}
     void swipeDown()throws Exception{swipe(false);}
+    void swipeUpAlternate()throws Exception{
+        DisplayMetrics dm=metrics();
+        if(read()==null)throw new IllegalStateException("元宝已离开前台，取消滑动");
+        if(!gesture(dm.widthPixels*.18f,dm.heightPixels*.82f,
+                dm.widthPixels*.18f,dm.heightPixels*.24f,460))
+            throw new IllegalStateException("滑动未完成，需重新定位");
+        sleep(700);
+    }
     private void swipe(boolean up)throws Exception{
         DisplayMetrics dm=metrics();
         if(read()==null)throw new IllegalStateException("元宝已离开前台，取消滑动");
         if(!gesture(dm.widthPixels*.49f,dm.heightPixels*(up?.78f:.30f),
-                dm.widthPixels*.49f,dm.heightPixels*(up?.32f:.82f),up?420:380))
+                dm.widthPixels*.49f,dm.heightPixels*(up?.30f:.82f),up?420:380))
             throw new IllegalStateException("滑动未完成，需重新定位");
-        sleep(550);
+        sleep(up?600:550);
     }
 
     void pressBack()throws Exception{
@@ -569,6 +577,22 @@ class Engine {
         throw new IllegalStateException("福利中心扫描未识别到任何任务，请检查页面或稍后重试");
     }
 
+    private static boolean isBottomCoreTask(String id){
+        return "writing".equals(id)||"photo_question".equals(id)||"photo_edit".equals(id);
+    }
+
+    private int mergeScanFrame(Ui u,Map<String,TaskInfo> map){
+        int foundAll=0;
+        for(String id:Rules.IDS){
+            TaskInfo info=map.get(id);
+            if(u.hasTaskMarker(id))info.present=true;
+            int[] p=u.progressForId(id);
+            if(p!=null){info.present=true;info.done=p[0];info.total=p[1];}
+            if(info.hasProgress())foundAll++;
+        }
+        return foundAll;
+    }
+
     private Map<String,TaskInfo> scanFrames()throws Exception{
         Map<String,TaskInfo> map=new LinkedHashMap<>();
         for(String id:Rules.IDS)map.put(id,new TaskInfo());
@@ -582,7 +606,10 @@ class Engine {
         scrollWelfareToTop();
         ScrollTracker tracker=new ScrollTracker();
         boolean sawMergedFun=false,sawStandaloneSameTemplate=false;
+        int steps=0;
+        String stopReason="max_steps";
         for(int step=0;step<=5;step++){
+            steps=step+1;
             Ui u=waitPage(5000);
             requireUnblocked();
             if(u==null||u.loading()||(!u.welfare()&&!u.hasAnyTaskMarker()))return null;
@@ -593,30 +620,51 @@ class Engine {
                 int pts=u.readPoints(metrics().heightPixels);
                 if(pts>=0)State.setLastPoints(context,pts);
             }
-            int foundAll=0;
-            for(String id:Rules.IDS){
-                TaskInfo info=map.get(id);
-                if(u.hasTaskMarker(id))info.present=true;
-                int[] p=u.progressForId(id);
-                if(p!=null){info.present=true;info.done=p[0];info.total=p[1];}
-                if(info.hasProgress())foundAll++;
-            }
+            int foundAll=mergeScanFrame(u,map);
             if(foundAll==Rules.IDS.length){
-                log("扫描完成：全部 "+Rules.IDS.length+" 项技能进度已就绪");
+                stopReason="all";
                 break;
             }
-            if(tracker.stopped(u))break;
+            if(tracker.stopped(u)){
+                stopReason="bottom";
+                break;
+            }
             if(step==5){
                 // Only treat missing cards as incomplete scan if the page was still moving.
-                if(tracker.unchanged==0)map.values().removeIf(info->!info.present);
+                if(tracker.unchanged==0){
+                    stopReason="incomplete";
+                    map.values().removeIf(info->!info.present);
+                }
                 break;
             }
-            swipeUp();
+            if(tracker.unchanged>=1)swipeUpAlternate();
+            else swipeUp();
+        }
+        if(map.size()==Rules.IDS.length
+                &&!map.get("writing").present&&!map.get("photo_question").present&&!map.get("photo_edit").present){
+            for(int extraStep=0;extraStep<2;extraStep++){
+                sleep(850);
+                swipeUpAlternate();
+                steps++;
+                Ui extra=waitPage(4000);
+                requireUnblocked();
+                if(extra==null||extra.loading()||(!extra.welfare()&&!extra.hasAnyTaskMarker()))break;
+                if(extra.hasMergedFunSection())sawMergedFun=true;
+                if(extra.hasStandaloneSameTemplateSection())sawStandaloneSameTemplate=true;
+                mergeScanFrame(extra,map);
+                if(map.get("writing").present||map.get("photo_question").present||map.get("photo_edit").present){
+                    stopReason="bottom_fallback";
+                    break;
+                }
+            }
         }
         if(sawMergedFun&&!sawStandaloneSameTemplate){
             TaskInfo tpl=map.get("same_template");
             if(tpl!=null){tpl.present=false;tpl.done=-1;tpl.total=-1;}
         }
+        int presentCount=0;
+        for(TaskInfo info:map.values())if(info.present)presentCount++;
+        log("扫描完成（共 "+steps+" 步，"+stopReason+"）：已发现 "+presentCount+" 项任务");
         return map;
     }
 
@@ -633,7 +681,8 @@ class Engine {
                 p=u.progressForId(id);
                 if(p!=null)return p;
                 if(s==5||tracker.stopped(u))break;
-                swipeUp();
+                if(tracker.unchanged>=1)swipeUpAlternate();
+                else swipeUp();
             }
         }
         return null;
@@ -878,6 +927,7 @@ class Engine {
         State.clearTodayTasksFor(context,acct);
 
         int activeCount=0,doneCount=0;
+        boolean rescannedMissing=false,ranAnyTask=false;
         for(int index=0;index<Rules.IDS.length;index++){
             check();
             String id=Rules.IDS[index];
@@ -885,6 +935,22 @@ class Engine {
             if(!State.prefs(context).getBoolean("selected_"+id,true))continue;
 
             TaskInfo info=scanned.get(id);
+            if((info==null||!info.present)&&!checkOnly&&ranAnyTask&&!rescannedMissing&&isBottomCoreTask(id)){
+                rescannedMissing=true;
+                log(tag+"复核未识别到的核心任务（"+name+"），重新扫描福利中心…");
+                center(false);
+                Map<String,TaskInfo> refreshed=scanFrames();
+                if(refreshed!=null){
+                    for(Map.Entry<String,TaskInfo> e:refreshed.entrySet()){
+                        TaskInfo rv=e.getValue();
+                        TaskInfo cur=scanned.get(e.getKey());
+                        if(rv!=null&&rv.present&&(cur==null||!cur.present)){
+                            scanned.put(e.getKey(),rv);
+                        }
+                    }
+                }
+                info=scanned.get(id);
+            }
             if(info==null||!info.present){
                 status(acct,id,name+"：今日无此任务（已跳过）");
                 summary.skipped++;
@@ -904,6 +970,7 @@ class Engine {
                 continue;
             }
 
+            ranAnyTask=true;
             log(tag+"匹配到技能并开始执行："+name);
             taskDeadline=now()+TASK_MS;
             boolean completed;
@@ -1403,7 +1470,8 @@ class Engine {
                 Ui.Node btn=page.either(label);
                 if(btn!=null&&!Ui.promotional(btn))return btn;
                 if(i==scroll||tracker.stopped(page))break;
-                swipeUp();
+                if(tracker.unchanged>=1)swipeUpAlternate();
+                else swipeUp();
             }
         }
         throw new IllegalStateException("未找到任务入口："+label);
