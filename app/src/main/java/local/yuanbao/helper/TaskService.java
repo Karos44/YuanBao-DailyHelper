@@ -71,7 +71,7 @@ public class TaskService extends AccessibilityService {
 
     synchronized void startTasks(boolean checkOnly,boolean automatic){
         if(running){State.log(this,"已有任务运行中");return;}
-        boolean any=false;for(String id:Rules.IDS)if(State.prefs(this).getBoolean("selected_"+id,true))any=true;
+        boolean any=false;for(String id:Rules.IDS)if(State.prefs(this).getBoolean("selected_"+id,Rules.defaultSelected(id)))any=true;
         if(!any){State.log(this,"请至少勾选一项任务");State.publishReport(this,"任务未启动","请至少勾选一项任务。");return;}
         if(!State.unlocked(this)){
             if(automatic)State.prefs(this).edit().putString("pending",State.day()).putBoolean("pending_check",checkOnly).apply();

@@ -932,7 +932,7 @@ class Engine {
             check();
             String id=Rules.IDS[index];
             String name=Rules.NAMES[index];
-            if(!State.prefs(context).getBoolean("selected_"+id,true))continue;
+            if(!State.prefs(context).getBoolean("selected_"+id,Rules.defaultSelected(id)))continue;
 
             TaskInfo info=scanned.get(id);
             if((info==null||!info.present)&&!checkOnly&&ranAnyTask&&!rescannedMissing&&isBottomCoreTask(id)){
@@ -1279,16 +1279,42 @@ class Engine {
                         candidates.add(n);
                     }
                 }
-                if(candidates.isEmpty()&&u.contains("试试大家都在玩的模版")){
-                    Ui.Node block=u.section("试试大家都在玩的模版");
+                boolean anchorVisible=false;
+                int anchorBottom=0;
+                for(Ui.Node n:u.nodes){
+                    if(!n.shown())continue;
+                    String nt=Rules.normalized(n.text+" "+n.desc);
+                    if(Rules.hasStandaloneSameTemplateTitle(nt)){
+                        anchorVisible=true;
+                        anchorBottom=Math.max(anchorBottom,n.rect.bottom);
+                    }
+                }
+                if(candidates.isEmpty()&&anchorVisible){
+                    int tol=Math.round(12*dm.density);
                     int rightSafe=dm.widthPixels-Math.round(12*dm.density);
+                    int lowerBound=dm.heightPixels-Math.round(16*dm.density);
                     for(Ui.Node n:u.nodes){
-                        if(n.shown()&&!Ui.promotional(n)&&Ui.inside(n,block)&&(n.clickable||"android.widget.Button".equals(n.cls))
-                            &&n.rect.width()>Math.round(60*dm.density)&&n.rect.height()>Math.round(90*dm.density)
-                            &&n.rect.centerX()>0&&n.rect.centerX()<rightSafe
-                            &&n.rect.bottom<dm.heightPixels-Math.round(16*dm.density)){
-                            candidates.add(n);
+                        if(!n.shown()||n.rect.top<=anchorBottom)continue;
+                        String nt=Rules.normalized(n.text+" "+n.desc);
+                        if(nt.contains("趣问元宝")||nt.contains("点击查看趣味内容")||nt.contains("趣味内容得积分")
+                                ||nt.contains("体验功能得积分")||nt.contains("探索更多任务")||nt.contains("当日凌晨0点更新任务")
+                                ||nt.contains("使用写作能力")||nt.contains("使用拍题能力")||nt.contains("使用P图能力")
+                                ||nt.contains("邀2名新用户")){
+                            lowerBound=Math.min(lowerBound,n.rect.top+Math.round(8*dm.density));
                         }
+                    }
+                    for(Ui.Node n:u.nodes){
+                        if(!n.shown()||Ui.promotional(n))continue;
+                        if(!(n.clickable||"android.widget.Button".equals(n.cls)))continue;
+                        if(n.rect.top<anchorBottom-tol||n.rect.bottom>lowerBound)continue;
+                        if(n.rect.width()<=Math.round(60*dm.density)||n.rect.height()<=Math.round(90*dm.density))continue;
+                        if(n.rect.centerX()<=0||n.rect.centerX()>=rightSafe)continue;
+                        String nt=Rules.normalized(n.text+" "+n.desc);
+                        if(nt.contains("得积分")||nt.equals("已领取")||nt.equals("已完成")
+                                ||nt.equals("换一波")||nt.equals("换一换")||nt.equals("去参加")
+                                ||nt.equals("去邀请")||nt.equals("去提问")||nt.equals("去体验")
+                                ||nt.equals("功能讲解"))continue;
+                        candidates.add(n);
                     }
                 }
                 Collections.sort(candidates,(a,b)->Integer.compare(a.rect.left,b.rect.left));
@@ -1310,6 +1336,12 @@ class Engine {
                     // Visible cards are all ignored or already tried; swipe carousel left to reveal more.
                     log("同款模版：当前卡片均已忽略，横向左滑换下一批模版");
                     gesture(dm.widthPixels*0.84f,rowCenterY,dm.widthPixels*0.16f,rowCenterY,420);
+                    sleep(800);
+                    continue;
+                }
+                if(anchorVisible&&Rules.cardsBelowHeading(anchorBottom,dm.heightPixels)&&moves++<4){
+                    log("同款模版：标题靠近底部，向上滚动显示卡片");
+                    gesture(dm.widthPixels*.5f,dm.heightPixels*.85f,dm.widthPixels*.5f,dm.heightPixels*.53f,450);
                     sleep(800);
                     continue;
                 }

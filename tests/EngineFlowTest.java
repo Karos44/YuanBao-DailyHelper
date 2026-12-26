@@ -163,14 +163,14 @@ public class EngineFlowTest {
         flat.welfarePage();
         Engine.Summary initial=flat.run(true);
         String before=State.report(flat.store);
-        ok(initial.completed==2&&initial.skipped==1&&before.contains("2 / 6"));
+        ok(initial.completed==2&&initial.skipped==0&&before.contains("2 / 6"));
         for(String name:new String[]{"每日提问","写作主题","拍题案例","P图模板"})
             ok(before.contains(name+"：0/1 · 还差1次"));
         ok(flat.run(false).completed==6&&State.isTodayAllCompleted(flat.store));
 
         DailyRun clipped=new DailyRun(true);
         Engine.Summary partial=clipped.run(false);
-        ok(partial.completed==5&&partial.failed==1&&partial.skipped==1);
+        ok(partial.completed==5&&partial.failed==1&&partial.skipped==0);
         ok(clipped.writing&&clipped.photo&&clipped.edit&&!clipped.daily);
         String report=State.report(clipped.store);
         ok(!report.contains("未能定位任务进度")&&report.contains("越界"));
@@ -322,7 +322,7 @@ public class EngineFlowTest {
         ok(moving.ups==5&&last.present&&last.done==0&&last.total==1);
         moving.ups=0;moving.page=fixedHeader(0);
         Engine.Summary partial=moving.run(false);
-        ok(partial.scanComplete&&partial.completed==5&&partial.failed==1&&partial.skipped==1);
+        ok(partial.scanComplete&&partial.completed==5&&partial.failed==1&&partial.skipped==0);
         ok(!TaskService.shouldMarkAutoDone(true,false,partial));
         Replay r=new Replay();
         r.page=scrollPage(0);
@@ -619,7 +619,7 @@ public class EngineFlowTest {
         };
         fiveTasks.onAction.accept("INIT");
         Engine.Summary fiveRes=fiveTasks.run(true);
-        ok(fiveRes.scanComplete&&fiveRes.completed==5&&fiveRes.skipped==2&&fiveRes.failed==0&&fiveTasks.ups==5);
+        ok(fiveRes.scanComplete&&fiveRes.completed==5&&fiveRes.skipped==1&&fiveRes.failed==0&&fiveTasks.ups==5);
 
         // 3. writing(): succeeds even if tapping topic hides "选择写作类型" offscreen while EditText remains active.
         Replay writeShift=new Replay();
@@ -734,7 +734,7 @@ public class EngineFlowTest {
         }
         GrowthRun run=new GrowthRun();
         Engine.Summary res=run.run(false);
-        ok(res.scanComplete&&res.completed==5&&res.skipped==2&&res.failed==0);
+        ok(res.scanComplete&&res.completed==5&&res.skipped==1&&res.failed==0);
         ok(run.daily&&run.fun&&run.writing&&run.photo&&run.edit);
         ok(State.lastPoints(run.store)==25000);
         ok(State.taskValue(run.store,"","same_template").contains("今日无此任务"));
@@ -1249,7 +1249,12 @@ public class EngineFlowTest {
                 }
             }
         }
+        New298Run defaultOffRun=new New298Run(false);
+        Engine.Summary defaultOffRes=defaultOffRun.run(false);
+        ok(defaultOffRes.scanComplete&&defaultOffRes.completed==5&&defaultOffRes.skipped==1&&defaultOffRes.failed==0&&!defaultOffRun.exp);
+
         New298Run badgeRun=new New298Run(false);
+        State.prefs(badgeRun.store).edit().putBoolean("selected_experience",true).apply();
         Engine.Summary badgeRes=badgeRun.run(false);
         ok(badgeRes.scanComplete&&badgeRes.completed==6&&badgeRes.skipped==1&&badgeRes.failed==0);
         ok(badgeRun.daily&&badgeRun.funDone==3&&badgeRun.exp&&badgeRun.writing&&badgeRun.photo&&badgeRun.edit);
@@ -1257,6 +1262,7 @@ public class EngineFlowTest {
         ok(State.isTodayAllCompleted(badgeRun.store));
 
         New298Run vanishRun=new New298Run(true);
+        State.prefs(vanishRun.store).edit().putBoolean("selected_experience",true).apply();
         Engine.Summary vanishRes=vanishRun.run(false);
         ok(vanishRes.scanComplete&&vanishRes.completed==6&&vanishRes.skipped==1&&vanishRes.failed==0);
         ok(vanishRun.exp&&State.isTodayAllCompleted(vanishRun.store));
@@ -1443,6 +1449,51 @@ public class EngineFlowTest {
         ok(midRun.logs.stream().anyMatch(l->l.contains("复核未识别到的核心任务")));
     }
 
+    static void sameTemplateNoSubtitle298()throws Exception{
+        // Dec 26 real Honor TBS WebView: heading is "做同款模板得积分" with NO "试试大家都在玩的模版" subtitle,
+        // cards live in a sibling container, and Button nodes expose only template names (no "做同款" text).
+        Ui clipped=new Ui();
+        Ui.Node cHead=UiTest.row(clipped,null,"",2260);cHead.rect=new Rect(70,2260,1214,2370);
+        UiTest.row(clipped,cHead,"做同款模板得积分",2268).rect=new Rect(112,2268,619,2359);
+        UiTest.row(clipped,cHead,"已完成 (0/3)",2285).rect=new Rect(930,2285,1169,2338);
+        Ui.Node cRow=UiTest.row(clipped,null,"",2411);cRow.rect=new Rect(70,2411,1284,2790);
+        Ui.Node cCard1=UiTest.add(clipped,"P蓝天白云","","android.widget.Button",2411);
+        cCard1.parent=cRow;cRow.children.add(cCard1);cCard1.rect=new Rect(112,2411,665,2790);cCard1.clickable=true;
+        Ui.Node cCard2=UiTest.add(clipped,"荷花美人","","android.widget.Button",2411);
+        cCard2.parent=cRow;cRow.children.add(cCard2);cCard2.rect=new Rect(686,2411,1242,2790);cCard2.clickable=true;
+
+        Ui revealed=new Ui();
+        Ui.Node rHead=UiTest.row(revealed,null,"",1020);rHead.rect=new Rect(70,1020,1214,1130);
+        UiTest.row(revealed,rHead,"做同款模板得积分",1028).rect=new Rect(112,1028,619,1119);
+        UiTest.row(revealed,rHead,"已完成 (0/3)",1045).rect=new Rect(930,1045,1169,1098);
+        Ui.Node rRow=UiTest.row(revealed,null,"",1160);rRow.rect=new Rect(70,1160,1284,1950);
+        Ui.Node rCard1=UiTest.add(revealed,"P蓝天白云","","android.widget.Button",1160);
+        rCard1.parent=rRow;rRow.children.add(rCard1);rCard1.rect=new Rect(112,1160,665,1930);rCard1.clickable=true;
+        Ui.Node rCard2=UiTest.add(revealed,"荷花美人","","android.widget.Button",1160);
+        rCard2.parent=rRow;rRow.children.add(rCard2);rCard2.rect=new Rect(686,1160,1242,1930);rCard2.clickable=true;
+        UiTest.row(revealed,null,"探索更多任务",2100).rect=new Rect(112,2100,490,2190);
+
+        List<String> actions=new ArrayList<>();
+        Replay tpl=new Replay();
+        tpl.dm.widthPixels=1280;tpl.dm.heightPixels=2788;tpl.dm.density=3.5f;
+        tpl.page=clipped;
+        tpl.onAction=a->{
+            actions.add(a);
+            if(a.equals("UP")){
+                tpl.page=revealed;
+            }else if(a.equals("P蓝天白云")){
+                Ui detail=new Ui();
+                UiTest.row(detail,null,"P蓝天白云",200).rect=new Rect(100,200,500,280);
+                Ui.Node send=UiTest.add(detail,"生成","","android.widget.Button",2300);
+                send.rect=new Rect(950,2300,1180,2420);send.clickable=true;
+                tpl.page=detail;
+            }
+        };
+        tpl.sameTemplate();
+        ok(actions.contains("UP")&&actions.contains("P蓝天白云")&&actions.contains("生成"));
+        ok(tpl.logs.stream().anyMatch(l->l.contains("标题靠近底部")));
+    }
+
     public static void main(String[] args)throws Exception{
         fullRun();
         recovery();
@@ -1458,6 +1509,7 @@ public class EngineFlowTest {
         mergedAndExperience298();
         redesignedMall298();
         bottomTaskScanResilience();
+        sameTemplateNoSubtitle298();
         System.out.println(checks+" engine flow & account checks passed");
     }
 }

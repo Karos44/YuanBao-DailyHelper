@@ -108,6 +108,11 @@ public class RulesTest {
         ok(Rules.isSingleSectionClaimed("体验功能得积分 已完成"));
         ok(Rules.isSingleSectionClaimed("体验功能得积分 已体验"));
         ok(!Rules.isSingleSectionClaimed("使用写作能力生成结果，已完成 (0/3)"));
+        ok(Rules.defaultSelected("daily")&&Rules.defaultSelected("same_template")&&!Rules.defaultSelected("experience"));
+        ok(Rules.shouldAutoShowFaq(60,0,false));
+        ok(!Rules.shouldAutoShowFaq(60,60,false));
+        ok(Rules.shouldAutoShowFaq(61,60,false));
+        ok(!Rules.shouldAutoShowFaq(61,60,true));
 
         // Resolution- & theme-independent RewardPattern checks (16:9, 19.5:9, 20:9; dark + light; negative canvases).
         for(int[] cfg:new int[][]{{720,1280,1},{1080,2340,0},{1080,2400,1}}){
