@@ -444,10 +444,58 @@ final class Ui {
         for(Node n:nodes)if(n.shown()&&(Rules.matchesDailyTitle(Rules.normalized(n.text))||Rules.matchesDailyTitle(Rules.normalized(n.desc))))return true;
         return false;
     }
+    boolean mistakeBookPage(){
+        return !welfare()&&has("错题本")&&(either("录题")!=null||either("去录题")!=null||either("举一反三")!=null||either("管理错题")!=null);
+    }
+    boolean learningImportPage(){
+        return !welfare()&&has("拍题答疑")&&has("作业批改");
+    }
+    Node findImportSelectable(int tabBottom,int screenHeight){
+        int maxBottom=Math.round(screenHeight*0.86f);
+        List<Node> unchecked=new ArrayList<>();
+        for(Node n:nodes){
+            if(!n.shown()||n.rect.top<=tabBottom||n.rect.bottom>=maxBottom)continue;
+            if("unchecked".equalsIgnoreCase(n.desc.trim())||"unchecked".equalsIgnoreCase(n.text.trim())){
+                unchecked.add(n);
+            }
+        }
+        if(!unchecked.isEmpty()){
+            Collections.sort(unchecked,(a,b)->Integer.compare(a.rect.top,b.rect.top));
+            return unchecked.get(0);
+        }
+        List<Node> fallback=new ArrayList<>();
+        for(Node n:nodes){
+            if(!n.shown()||!n.clickable||n.rect.top<=tabBottom+24||n.rect.bottom>=maxBottom)continue;
+            if(n.rect.height()<40||n.rect.width()<40)continue;
+            String lbl=Rules.normalized(n.text+n.desc);
+            if(lbl.equals("拍题答疑")||lbl.equals("作业批改")||lbl.equals("学科")||lbl.equals("录入时间")
+                    ||lbl.equals("仅显示未添加")||lbl.equals("返回")||lbl.equals("活动小窗")||lbl.startsWith("导入"))continue;
+            fallback.add(n);
+        }
+        if(fallback.isEmpty())return null;
+        Collections.sort(fallback,(a,b)->Integer.compare(a.rect.top,b.rect.top));
+        return fallback.get(0);
+    }
+    Node findImportAction(int screenHeight){
+        int minTop=Math.round(screenHeight*0.80f);
+        Node plain=null,counted=null;
+        for(Node n:nodes){
+            if(!n.shown()||n.rect.top<=minTop)continue;
+            String t=Rules.normalized(n.text),d=Rules.normalized(n.desc);
+            String lbl=!t.isEmpty()?t:d;
+            if(lbl.startsWith("导入(")||lbl.startsWith("导入（")){
+                if(counted==null||(n.clickable&&!counted.clickable))counted=n;
+            }else if(lbl.equals("导入")){
+                if(plain==null||(n.clickable&&!plain.clickable))plain=n;
+            }
+        }
+        return counted!=null?counted:plain;
+    }
     private boolean welfareTasks(){
         return hasDailyTitle()||containsAny("当日凌晨0点更新任务","探索更多任务","做同款模版得积分","做同款模板得积分",
                 "试试大家都在玩的模版","试试大家都在玩的模板","趣问元宝","点击查看趣味内容","趣味内容得积分",
-                "体验功能得积分","使用写作能力生成结果","拍摄题目生成结果","使用P图能力生成结果");
+                "体验功能得积分","使用写作能力生成结果","拍摄题目生成结果","使用P图能力生成结果",
+                "使用错题本录题功能","增加新录题");
     }
     // The daily sign-in card can be visible while the wallet is still above the viewport.
     Node mallEntry(int height){

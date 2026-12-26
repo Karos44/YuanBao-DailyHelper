@@ -56,6 +56,8 @@ class Engine {
     boolean rewardVisible()throws Exception{return service.rewardVisible();}
     RewardPattern.Hit rewardHit(){return service==null?null:service.rewardHit();}
     void clearRewardCache(){service.clearRewardCache();}
+    int[] detectImportRadio(int topAnchorY)throws Exception{return service==null?null:service.detectImportRadio(topAnchorY);}
+    int[] detectImportConfirm()throws Exception{return service==null?null:service.detectImportConfirm();}
     void bringForward()throws Exception{service.bringYuanbaoForward();}
     String lastActivity(){return service.lastActivity;}
     void back()throws Exception{
@@ -476,6 +478,10 @@ class Engine {
             }
             if(!u.chatReady()&&(u.camera()||u.contains("一次框选一道题")||u.photoEditor()||u.has("智能P图")||lastActivity().endsWith("CameraCaptureActivity"))){
                 log("页面恢复：退出拍题/P图子页");
+                pressBack();continue;
+            }
+            if(!u.chatReady()&&(u.mistakeBookPage()||u.learningImportPage())){
+                log("页面恢复：退出错题本/学习记录导入页，返回福利中心");
                 pressBack();continue;
             }
             if(u.contains("新版本")&&u.contains("立即更新")){
@@ -1169,8 +1175,9 @@ class Engine {
                 else if("experience".equals(id))experience();
                 else if("writing".equals(id))writing(0);
                 else if("photo_question".equals(id))photo();
+                else if("mistake_record".equals(id))mistakeRecord();
                 else edit(0);
-                waitChat(turn);
+                if(!"mistake_record".equals(id))waitChat(turn);
                 int[] verified=null;
                 boolean expGone=false;
                 for(int verify=0;verify<3;verify++){
@@ -1221,9 +1228,10 @@ class Engine {
             else if("experience".equals(id))experience();
             else if("writing".equals(id))writing(p[0]);
             else if("photo_question".equals(id))photo();
+            else if("mistake_record".equals(id))mistakeRecord();
             else edit(p[0]);
 
-            waitChat(turn);
+            if(!"mistake_record".equals(id))waitChat(turn);
 
             int[] next=null;
             for(int verify=0;verify<3;verify++){
@@ -1716,6 +1724,123 @@ class Engine {
             sleep(350);
         }
         throw new IllegalStateException("体验功能：未进入可识别的功能页（"+(last!=null?last.describe():"无页面")+"）");
+    }
+
+    void mistakeRecord()throws Exception{
+        log("错题录题：点击去录题入口");
+        tapWelfareAction("去录题",6);
+        long landEnd=now()+8000;
+        Ui page=null;
+        while(now()<landEnd){
+            page=waitPage(2000);
+            if(page!=null){
+                if(page.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity"))break;
+                if(page.either("从学习记录导入")!=null||page.either("选择已搜过的题目")!=null)break;
+                if(page.mistakeBookPage()||page.either("录题")!=null||page.either("去录题")!=null)break;
+            }
+            sleep(350);
+        }
+        if(page==null)throw new IllegalStateException("未进入错题本页面");
+
+        // On populated or empty mistake book, tap 录题/去录题 to open the import method sheet (retry once for guide tooltips).
+        for(int attempt=0;attempt<2;attempt++){
+            if(page.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity"))break;
+            if(page.either("从学习记录导入")!=null||page.either("选择已搜过的题目")!=null)break;
+            Ui.Node recBtn=page.either("录题");
+            if(recBtn==null)recBtn=page.either("去录题");
+            if(recBtn==null)break;
+            tap(recBtn);
+            long sheetEnd=now()+4000;
+            while(now()<sheetEnd){
+                Ui cur=waitPage(2000);
+                if(cur!=null){
+                    page=cur;
+                    if(cur.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity")
+                            ||cur.either("从学习记录导入")!=null||cur.either("选择已搜过的题目")!=null)break;
+                }
+                sleep(350);
+            }
+        }
+
+        if(!page.learningImportPage()&&!lastActivity().endsWith("LearningRecordImportActivity")){
+            Ui.Node fromHistory=page.either("从学习记录导入");
+            if(fromHistory==null)fromHistory=page.findContains("从学习记录导入");
+            if(fromHistory==null)fromHistory=page.either("选择已搜过的题目");
+            if(fromHistory==null)throw new IllegalStateException("未找到从学习记录导入入口");
+            tap(fromHistory);
+        }
+
+        long importEnd=now()+8000;
+        boolean onImport=false;
+        while(now()<importEnd){
+            Ui cur=waitPage(2000);
+            if(cur!=null&&(cur.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity"))){
+                onImport=true;break;
+            }
+            sleep(350);
+        }
+        if(!onImport)throw new IllegalStateException("未进入从学习记录导入页");
+        sleep(1500);
+
+        Ui importPage=waitPage(4000);
+        if(importPage==null)throw new IllegalStateException("学习记录导入页读取失败");
+        DisplayMetrics dm=metrics();
+        Ui.Node tab=importPage.either("拍题答疑");
+        int tabBottom=tab!=null?tab.rect.bottom:Math.round(dm.heightPixels*0.14f);
+        log("错题录题：已进入学习记录导入页（节点="+importPage.nodes.size()+"，"+importPage.describe()+"）");
+
+        // Priority 1: Pure accessibility element selection & confirmation.
+        Ui.Node sel=importPage.findImportSelectable(tabBottom,dm.heightPixels);
+        if(sel!=null){
+            log("错题录题：优先通过无障碍元素勾选第 1 条记录（"+sel.brief()+"）");
+            tap(sel);
+            sleep(700);
+            Ui afterSel=waitPage(3000);
+            Ui.Node imp=afterSel==null?null:afterSel.findImportAction(dm.heightPixels);
+            if(imp!=null){
+                tap(imp);
+                log("错题录题：已通过无障碍元素点击导入");
+                long waitDone=now()+4500;
+                while(now()<waitDone){
+                    sleep(500);
+                    Ui cur=read();
+                    if(cur==null||!cur.learningImportPage())break;
+                    Ui.Node curImp=cur.findImportAction(dm.heightPixels);
+                    if(curImp!=null&&"导入".equals(Rules.normalized(curImp.text+curImp.desc)))break;
+                }
+                return;
+            }
+        }
+
+        // Priority 2: Dynamic visual element detection (zero hardcoded coordinates) when Compose list omits semantics.
+        log("错题录题：导入页列表未暴露无障碍子节点，启用动态视觉元素检测");
+        int[] radio=detectImportRadio(tabBottom);
+        if(radio==null){
+            sleep(1200);
+            radio=detectImportRadio(tabBottom);
+        }
+        if(radio==null)throw new IllegalStateException("未检测到可导入的学习记录（请先完成拍题任务）");
+        log("错题录题：检测到第 1 条记录选框["+radio[0]+","+radio[1]+"]，点击勾选");
+        if(!gesture(radio[0],radio[1],radio[0],radio[1],70))
+            throw new IllegalStateException("勾选学习记录手势未完成");
+        sleep(850);
+        int[] confirm=detectImportConfirm();
+        if(confirm==null){
+            sleep(600);
+            confirm=detectImportConfirm();
+        }
+        if(confirm==null)throw new IllegalStateException("勾选后未检测到亮起的导入按钮");
+        log("错题录题：检测到高亮导入按钮["+confirm[0]+","+confirm[1]+"]，点击导入");
+        if(!gesture(confirm[0],confirm[1],confirm[0],confirm[1],75))
+            throw new IllegalStateException("点击导入手势未完成");
+        sleep(1800);
+        long waitEnd=now()+3500;
+        while(now()<waitEnd){
+            Ui cur=read();
+            if(cur==null||!cur.learningImportPage()||detectImportConfirm()==null)break;
+            sleep(700);
+        }
+        sleep(500);
     }
 
     void edit(int done)throws Exception{

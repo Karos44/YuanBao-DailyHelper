@@ -163,14 +163,14 @@ public class EngineFlowTest {
         flat.welfarePage();
         Engine.Summary initial=flat.run(true);
         String before=State.report(flat.store);
-        ok(initial.completed==2&&initial.skipped==0&&before.contains("2 / 6"));
+        ok(initial.completed==2&&initial.skipped==1&&before.contains("2 / 6"));
         for(String name:new String[]{"每日提问","写作主题","拍题案例","P图模板"})
             ok(before.contains(name+"：0/1 · 还差1次"));
         ok(flat.run(false).completed==6&&State.isTodayAllCompleted(flat.store));
 
         DailyRun clipped=new DailyRun(true);
         Engine.Summary partial=clipped.run(false);
-        ok(partial.completed==5&&partial.failed==1&&partial.skipped==0);
+        ok(partial.completed==5&&partial.failed==1&&partial.skipped==1);
         ok(clipped.writing&&clipped.photo&&clipped.edit&&!clipped.daily);
         String report=State.report(clipped.store);
         ok(!report.contains("未能定位任务进度")&&report.contains("越界"));
@@ -322,7 +322,7 @@ public class EngineFlowTest {
         ok(moving.ups==5&&last.present&&last.done==0&&last.total==1);
         moving.ups=0;moving.page=fixedHeader(0);
         Engine.Summary partial=moving.run(false);
-        ok(partial.scanComplete&&partial.completed==5&&partial.failed==1&&partial.skipped==0);
+        ok(partial.scanComplete&&partial.completed==5&&partial.failed==1&&partial.skipped==1);
         ok(!TaskService.shouldMarkAutoDone(true,false,partial));
         Replay r=new Replay();
         r.page=scrollPage(0);
@@ -570,6 +570,7 @@ public class EngineFlowTest {
         State.saveTaskValue(store,"","writing","写作主题：未完成（页面显示已完成 1/1）");
         State.saveTaskValue(store,"","photo_question","拍题案例：0/1");
         State.saveTaskValue(store,"","photo_edit","P图模板：尚未完成");
+        State.saveTaskValue(store,"","mistake_record","错题录题：今日无此任务（已跳过）");
         State.setLastPoints(store,3000);
         ok(Accounts.registerOrUpdate(store,"wx","天之骄子","").accepted);
         Accounts.Profile p=Accounts.get(store,"wx");
@@ -619,7 +620,7 @@ public class EngineFlowTest {
         };
         fiveTasks.onAction.accept("INIT");
         Engine.Summary fiveRes=fiveTasks.run(true);
-        ok(fiveRes.scanComplete&&fiveRes.completed==5&&fiveRes.skipped==1&&fiveRes.failed==0&&fiveTasks.ups==5);
+        ok(fiveRes.scanComplete&&fiveRes.completed==5&&fiveRes.skipped==2&&fiveRes.failed==0&&fiveTasks.ups==5);
 
         // 3. writing(): succeeds even if tapping topic hides "选择写作类型" offscreen while EditText remains active.
         Replay writeShift=new Replay();
@@ -734,7 +735,7 @@ public class EngineFlowTest {
         }
         GrowthRun run=new GrowthRun();
         Engine.Summary res=run.run(false);
-        ok(res.scanComplete&&res.completed==5&&res.skipped==1&&res.failed==0);
+        ok(res.scanComplete&&res.completed==5&&res.skipped==2&&res.failed==0);
         ok(run.daily&&run.fun&&run.writing&&run.photo&&run.edit);
         ok(State.lastPoints(run.store)==25000);
         ok(State.taskValue(run.store,"","same_template").contains("今日无此任务"));
@@ -1251,12 +1252,12 @@ public class EngineFlowTest {
         }
         New298Run defaultOffRun=new New298Run(false);
         Engine.Summary defaultOffRes=defaultOffRun.run(false);
-        ok(defaultOffRes.scanComplete&&defaultOffRes.completed==5&&defaultOffRes.skipped==1&&defaultOffRes.failed==0&&!defaultOffRun.exp);
+        ok(defaultOffRes.scanComplete&&defaultOffRes.completed==5&&defaultOffRes.skipped==2&&defaultOffRes.failed==0&&!defaultOffRun.exp);
 
         New298Run badgeRun=new New298Run(false);
         State.prefs(badgeRun.store).edit().putBoolean("selected_experience",true).apply();
         Engine.Summary badgeRes=badgeRun.run(false);
-        ok(badgeRes.scanComplete&&badgeRes.completed==6&&badgeRes.skipped==1&&badgeRes.failed==0);
+        ok(badgeRes.scanComplete&&badgeRes.completed==6&&badgeRes.skipped==2&&badgeRes.failed==0);
         ok(badgeRun.daily&&badgeRun.funDone==3&&badgeRun.exp&&badgeRun.writing&&badgeRun.photo&&badgeRun.edit);
         ok(State.taskValue(badgeRun.store,"","same_template").contains("今日无此任务"));
         ok(State.isTodayAllCompleted(badgeRun.store));
@@ -1264,7 +1265,7 @@ public class EngineFlowTest {
         New298Run vanishRun=new New298Run(true);
         State.prefs(vanishRun.store).edit().putBoolean("selected_experience",true).apply();
         Engine.Summary vanishRes=vanishRun.run(false);
-        ok(vanishRes.scanComplete&&vanishRes.completed==6&&vanishRes.skipped==1&&vanishRes.failed==0);
+        ok(vanishRes.scanComplete&&vanishRes.completed==6&&vanishRes.skipped==2&&vanishRes.failed==0);
         ok(vanishRun.exp&&State.isTodayAllCompleted(vanishRun.store));
 
         // Exact real Honor TBS WebView merged card: left 做同款 card has NO "做同款" text, right cards have NO "去提问" text.
@@ -1494,6 +1495,112 @@ public class EngineFlowTest {
         ok(tpl.logs.stream().anyMatch(l->l.contains("标题靠近底部")));
     }
 
+    static void mistakeRecordFlow()throws Exception{
+        // 1) Element-first import path: completes (2/3) -> (3/3) without invoking visual detection.
+        int[] visualCalls={0};
+        class ElementRecRun extends Replay {
+            int done=2;
+            boolean selected=false;
+            boolean useVisual;
+            int[] fakeRadio=new int[]{90,565};
+            int[] fakeConfirm=new int[]{970,2650};
+            ElementRecRun(boolean useVisual){
+                this.useVisual=useVisual;
+                dm.widthPixels=1280;dm.heightPixels=2788;dm.density=3.5f;
+                for(String id:Rules.IDS)State.prefs(store).edit().putBoolean("selected_"+id,"mistake_record".equals(id)).apply();
+                welfare();
+                onAction=this::handle;
+            }
+            void welfare(){
+                page=new Ui();
+                label(page,"规则",120);label(page,"奖品记录",490);label(page,"兑换商城",490);
+                label(page,"使用错题本录题功能",2100);
+                label(page,"增加新录题 ("+done+"/3)",2200);
+                if(done<3){
+                    Ui.Node btn=label(page,"去录题",2120);btn.rect=new Rect(934,2120,1169,2230);btn.clickable=true;
+                }else{
+                    label(page,"已完成",2120);
+                }
+            }
+            void mistakeBook(){
+                page=new Ui();
+                label(page,"错题本",210);
+                Ui.Node rec=label(page,"录题",2576);rec.rect=new Rect(239,2576,351,2650);rec.clickable=true;
+            }
+            void sheet(){
+                page=new Ui();
+                label(page,"录入方式",1855);
+                Ui.Node fh=label(page,"从学习记录导入",2411);fh.rect=new Rect(336,2411,728,2485);fh.clickable=true;
+            }
+            void importScreen(){
+                page=new Ui();
+                label(page,"拍题答疑",166).rect=new Rect(374,166,598,334);
+                label(page,"作业批改",166).rect=new Rect(682,166,906,334);
+                if(!useVisual){
+                    if(!selected){
+                        Ui.Node u=UiTest.add(page,"","Unchecked","android.view.View",531);u.rect=new Rect(56,531,125,600);
+                        label(page,"导入",2600).rect=new Rect(860,2570,1220,2730);
+                    }else{
+                        Ui.Node c=label(page,"导入（1）",2600);c.rect=new Rect(716,2570,1220,2730);c.clickable=true;
+                    }
+                }
+            }
+            @Override int[] detectImportRadio(int topAnchorY){
+                visualCalls[0]++;
+                return fakeRadio;
+            }
+            @Override int[] detectImportConfirm(){
+                visualCalls[0]++;
+                return selected?fakeConfirm:null;
+            }
+            @Override boolean gesture(float x,float y,float x2,float y2,long ms)throws Exception{
+                if(useVisual&&y==y2&&page!=null&&page.learningImportPage()){
+                    check();taps++;
+                    if(fakeRadio!=null&&Math.abs(x-fakeRadio[0])<=5&&Math.abs(y-fakeRadio[1])<=5){
+                        selected=true;return true;
+                    }
+                    if(selected&&fakeConfirm!=null&&Math.abs(x-fakeConfirm[0])<=5&&Math.abs(y-fakeConfirm[1])<=5){
+                        done=3;selected=false;return true;
+                    }
+                }
+                return super.gesture(x,y,x2,y2,ms);
+            }
+            void handle(String action){
+                if("UP".equals(action)||"DOWN".equals(action))return;
+                if("BACK".equals(action)){welfare();return;}
+                if("去录题".equals(action))mistakeBook();
+                else if("录题".equals(action))sheet();
+                else if("从学习记录导入".equals(action))importScreen();
+                else if("Unchecked".equals(action)){selected=true;importScreen();}
+                else if("导入（1）".equals(action)){done=3;selected=false;importScreen();}
+            }
+        }
+
+        ElementRecRun elemRun=new ElementRecRun(false);
+        Engine.Summary elemRes=elemRun.run(false);
+        ok(elemRes.scanComplete&&elemRes.completed==1&&elemRes.failed==0&&elemRun.done==3&&visualCalls[0]==0);
+
+        // 2) Hidden Compose body -> falls back to ImportPattern visual element detection cleanly.
+        ElementRecRun visRun=new ElementRecRun(true);
+        Engine.Summary visRes=visRun.run(false);
+        ok(visRes.scanComplete&&visRes.completed==1&&visRes.failed==0&&visRun.done==3&&visualCalls[0]>=2);
+
+        // 3) Empty learning-record list -> fails safely without blind confirm tap.
+        ElementRecRun emptyList=new ElementRecRun(true);
+        emptyList.fakeRadio=null;
+        fails(emptyList::mistakeRecord,"未检测到可导入的学习记录");
+
+        // 4) Absent on account -> auto-skipped.
+        Replay absent=new Replay();
+        for(String id:Rules.IDS)State.prefs(absent.store).edit().putBoolean("selected_"+id,"mistake_record".equals(id)).apply();
+        absent.page=new Ui();
+        label(absent.page,"规则",120);label(absent.page,"奖品记录",490);label(absent.page,"兑换商城",490);
+        label(absent.page,"每日问元宝",250);label(absent.page,"今日已完成",300);
+        Engine.Summary absentRes=absent.run(false);
+        ok(absentRes.scanComplete&&absentRes.completed==0&&absentRes.skipped==1&&absentRes.failed==0);
+        ok(State.taskValue(absent.store,"","mistake_record").contains("今日无此任务"));
+    }
+
     public static void main(String[] args)throws Exception{
         fullRun();
         recovery();
@@ -1510,6 +1617,7 @@ public class EngineFlowTest {
         redesignedMall298();
         bottomTaskScanResilience();
         sameTemplateNoSubtitle298();
+        mistakeRecordFlow();
         System.out.println(checks+" engine flow & account checks passed");
     }
 }
