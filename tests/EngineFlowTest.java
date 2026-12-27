@@ -1599,6 +1599,51 @@ public class EngineFlowTest {
         Engine.Summary absentRes=absent.run(false);
         ok(absentRes.scanComplete&&absentRes.completed==0&&absentRes.skipped==1&&absentRes.failed==0);
         ok(State.taskValue(absent.store,"","mistake_record").contains("今日无此任务"));
+
+        // 5) Slide-up animation regression (Dec 27 bug): offscreen -> mid-slide -> settled sheet on 0/1 layout.
+        int[] sheetFrame={0};
+        boolean[] animatingSheet={false};
+        ElementRecRun animRun=new ElementRecRun(false){
+            @Override void welfare(){
+                page=new Ui();
+                label(page,"规则",120);label(page,"奖品记录",490);label(page,"兑换商城",490);
+                label(page,"使用错题本录题功能",2100);
+                label(page,"增加新录题 ("+(done>=3?1:0)+"/1)",2200);
+                if(done<3){
+                    Ui.Node btn=label(page,"去录题",2120);btn.rect=new Rect(934,2120,1169,2230);btn.clickable=true;
+                }else{
+                    label(page,"已完成",2120);
+                }
+            }
+            @Override void sheet(){
+                animatingSheet[0]=true;
+                sheetFrame[0]=0;
+                updateAnimatedSheet();
+            }
+            void updateAnimatedSheet(){
+                int top=sheetFrame[0]==0?2790:(sheetFrame[0]==1?2610:2411);
+                page=new Ui();
+                label(page,"录入方式",top-556);
+                Ui.Node fh=label(page,"从学习记录导入",top);
+                fh.rect=new Rect(336,top,728,top+74);
+                fh.clickable=true;
+            }
+            @Override Ui snapshot(){
+                if(animatingSheet[0]){
+                    updateAnimatedSheet();
+                    if(sheetFrame[0]<3)sheetFrame[0]++;
+                }
+                return super.snapshot();
+            }
+            @Override void handle(String action){
+                if("从学习记录导入".equals(action))animatingSheet[0]=false;
+                super.handle(action);
+            }
+        };
+        animRun.done=0;
+        animRun.welfare();
+        Engine.Summary animRes=animRun.run(false);
+        ok(animRes.scanComplete&&animRes.completed==1&&animRes.failed==0&&animRun.done==3);
     }
 
     public static void main(String[] args)throws Exception{

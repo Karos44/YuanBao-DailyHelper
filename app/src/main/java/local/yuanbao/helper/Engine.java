@@ -1520,8 +1520,13 @@ class Engine {
     void tapWelfareAction(String label,int scroll)throws Exception{
         DisplayMetrics dm=metrics();
         Ui.Node btn=welfareAction(label,scroll);
-        if(btn.rect.bottom>dm.heightPixels*.90f){
+        if(!btn.onScreen(dm.widthPixels,dm.heightPixels)||btn.rect.bottom>dm.heightPixels*.90f){
             swipeUp();
+            Ui afterScroll=waitPage(3000);
+            btn=afterScroll==null?null:afterScroll.either(label);
+            if(btn==null||Ui.promotional(btn))throw new IllegalStateException("滚动后任务入口消失："+label);
+        }else if(btn.rect.top<dm.heightPixels*.08f){
+            swipeDown();
             Ui afterScroll=waitPage(3000);
             btn=afterScroll==null?null:afterScroll.either(label);
             if(btn==null||Ui.promotional(btn))throw new IllegalStateException("滚动后任务入口消失："+label);
@@ -1726,34 +1731,74 @@ class Engine {
         throw new IllegalStateException("体验功能：未进入可识别的功能页（"+(last!=null?last.describe():"无页面")+"）");
     }
 
+    private Ui.Node findSettledNode(String[] labels,long timeoutMs)throws Exception{
+        DisplayMetrics dm=metrics();
+        int margin=Math.round(12*dm.density);
+        long end=now()+timeoutMs;
+        Ui.Node prev=null;
+        while(now()<end){
+            Ui cur=waitPage(2000);
+            if(cur!=null&&!cur.welfare()){
+                Ui.Node cand=null;
+                for(String lbl:labels){
+                    cand=cur.either(lbl);
+                    if(cand==null)cand=cur.findContains(lbl);
+                    if(cand!=null)break;
+                }
+                if(cand!=null&&cand.onScreen(dm.widthPixels,dm.heightPixels)
+                        &&cand.rect.top>=margin&&cand.rect.bottom<=dm.heightPixels-margin){
+                    if(prev!=null&&Math.abs(cand.rect.top-prev.rect.top)<=6
+                            &&Math.abs(cand.rect.left-prev.rect.left)<=6){
+                        return cand;
+                    }
+                    prev=cand;
+                    sleep(280);
+                    continue;
+                }
+                prev=null;
+            }
+            sleep(300);
+        }
+        return null;
+    }
+
     void mistakeRecord()throws Exception{
         log("错题录题：点击去录题入口");
         tapWelfareAction("去录题",6);
         long landEnd=now()+8000;
         Ui page=null;
+        boolean landed=false;
         while(now()<landEnd){
             page=waitPage(2000);
-            if(page!=null){
-                if(page.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity"))break;
-                if(page.either("从学习记录导入")!=null||page.either("选择已搜过的题目")!=null)break;
-                if(page.mistakeBookPage()||page.either("录题")!=null||page.either("去录题")!=null)break;
+            if(page!=null&&!page.welfare()){
+                if(page.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity")
+                        ||page.either("从学习记录导入")!=null||page.either("选择已搜过的题目")!=null
+                        ||page.mistakeBookPage()||page.either("录题")!=null||page.either("去录题")!=null){
+                    landed=true;break;
+                }
             }
             sleep(350);
         }
-        if(page==null)throw new IllegalStateException("未进入错题本页面");
+        if(!landed||page==null)throw new IllegalStateException("未进入错题本页面");
 
         // On populated or empty mistake book, tap 录题/去录题 to open the import method sheet (retry once for guide tooltips).
         for(int attempt=0;attempt<2;attempt++){
             if(page.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity"))break;
-            if(page.either("从学习记录导入")!=null||page.either("选择已搜过的题目")!=null)break;
-            Ui.Node recBtn=page.either("录题");
-            if(recBtn==null)recBtn=page.either("去录题");
+            if(!page.welfare()&&(page.either("从学习记录导入")!=null||page.either("选择已搜过的题目")!=null))break;
+            Ui.Node recBtn=findSettledNode(new String[]{"录题","去录题"},4000);
+            Ui fresh=read();
+            if(fresh!=null){
+                page=fresh;
+                if(fresh.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity"))break;
+                if(!fresh.welfare()&&(fresh.either("从学习记录导入")!=null||fresh.either("选择已搜过的题目")!=null))break;
+            }
             if(recBtn==null)break;
+            log("错题录题：已进入错题本，点击「"+recBtn.brief()+"」");
             tap(recBtn);
-            long sheetEnd=now()+4000;
+            long sheetEnd=now()+4500;
             while(now()<sheetEnd){
                 Ui cur=waitPage(2000);
-                if(cur!=null){
+                if(cur!=null&&!cur.welfare()){
                     page=cur;
                     if(cur.learningImportPage()||lastActivity().endsWith("LearningRecordImportActivity")
                             ||cur.either("从学习记录导入")!=null||cur.either("选择已搜过的题目")!=null)break;
@@ -1763,11 +1808,16 @@ class Engine {
         }
 
         if(!page.learningImportPage()&&!lastActivity().endsWith("LearningRecordImportActivity")){
-            Ui.Node fromHistory=page.either("从学习记录导入");
-            if(fromHistory==null)fromHistory=page.findContains("从学习记录导入");
-            if(fromHistory==null)fromHistory=page.either("选择已搜过的题目");
-            if(fromHistory==null)throw new IllegalStateException("未找到从学习记录导入入口");
-            tap(fromHistory);
+            Ui.Node fromHistory=findSettledNode(new String[]{"从学习记录导入","选择已搜过的题目"},5000);
+            if(fromHistory==null){
+                Ui cur=read();
+                if(cur==null||(!cur.learningImportPage()&&!lastActivity().endsWith("LearningRecordImportActivity"))){
+                    throw new IllegalStateException("未找到稳定可见的「从学习记录导入」入口");
+                }
+            }else{
+                log("错题录题：点击「"+fromHistory.brief()+"」");
+                tap(fromHistory);
+            }
         }
 
         long importEnd=now()+8000;
