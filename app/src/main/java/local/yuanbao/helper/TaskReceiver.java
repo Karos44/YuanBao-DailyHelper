@@ -18,6 +18,12 @@ public class TaskReceiver extends BroadcastReceiver {
         }else if(TEST.equals(action)){
             State.log(c,"测试定时已触发");
             if(TaskService.current!=null)TaskService.current.startTasks(true,true);
+            else if(AccessibilityKeeper.hasSecurePermission(c)){
+                AccessibilityKeeper.tryAutoEnableAsync(c,()->{
+                    if(TaskService.current!=null)TaskService.current.startTasks(true,true);
+                    else State.publishReport(c,"定时检查未启动","无障碍服务自动恢复未成功，请手动开启后重试。");
+                });
+            }
             else State.publishReport(c,"定时检查未启动","无障碍服务未连接，请恢复后重试。");
         }else if(DAILY.equals(action))Schedule.due(c);
         else {Schedule.set(c);Schedule.resume(c);}

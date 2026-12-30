@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.yuanbao.helper" android:versionCode="63" android:versionName="1.0.69">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.yuanbao.helper" android:versionCode="64" android:versionName="1.0.70">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -9,10 +9,13 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <queries>
         <package android:name="com.tencent.hunyuan.app.chat" />
         <package android:name="com.tencent.mm" />
         <package android:name="com.tencent.mobileqq" />
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
     <application android:label="元宝助手" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false" android:debuggable="true" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
@@ -27,5 +30,7 @@
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="android.intent.action.TIME_SET" /><action android:name="android.intent.action.TIMEZONE_CHANGED" /></intent-filter>
         </receiver>
         <provider android:name=".ApkFileProvider" android:authorities="local.yuanbao.helper.apkprovider" android:exported="false" android:grantUriPermissions="true" />
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true" />
+        <provider android:name=".ShizukuBridge$Provider" android:authorities="local.yuanbao.helper.shizuku" android:exported="true" android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>

@@ -32,6 +32,15 @@ final class Schedule {
         if(!State.prefs(c).getBoolean("auto",false))return;
         if(!State.day().equals(State.prefs(c).getString("pending","")))return;
         if(TaskService.current!=null&&State.unlocked(c))TaskService.current.startTasks(State.prefs(c).getBoolean("pending_check",false),true);
+        else if(TaskService.current==null&&State.unlocked(c)&&AccessibilityKeeper.hasSecurePermission(c)){
+            AccessibilityKeeper.tryAutoEnableAsync(c,()->{
+                if(TaskService.current!=null&&State.unlocked(c)){
+                    TaskService.current.startTasks(State.prefs(c).getBoolean("pending_check",false),true);
+                }else{
+                    State.publishReport(c,"今日任务待运行","无障碍服务自动恢复未成功，请在系统设置中开启后继续。");
+                }
+            });
+        }
         else State.publishReport(c,"今日任务待运行",TaskService.current==null?"无障碍服务未连接，请在系统设置中恢复后继续。":"手机处于锁屏状态，解锁后补跑。");
     }
 }

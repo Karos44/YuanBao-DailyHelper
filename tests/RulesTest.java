@@ -1,3 +1,4 @@
+import local.yuanbao.helper.AccessibilityKeeper;
 import local.yuanbao.helper.Accounts;
 import local.yuanbao.helper.ImportPattern;
 import local.yuanbao.helper.MallCatalog;
@@ -121,6 +122,21 @@ public class RulesTest {
         ok(!Rules.matchesTask("错题本 暂无错题记录 去录题","mistake_record"));
         ok(Rules.countTaskSections("错题本 暂无错题记录 去录题")==0);
         ok(Rules.defaultSelected("mistake_record"));
+
+        // AccessibilityKeeper pure string helpers
+        String pkg="local.yuanbao.helper",cls="local.yuanbao.helper.TaskService";
+        ok(!AccessibilityKeeper.containsService(null,pkg,cls));
+        ok(!AccessibilityKeeper.containsService("",pkg,cls));
+        ok(AccessibilityKeeper.addService("",pkg,cls).equals(pkg+"/"+cls));
+        ok(AccessibilityKeeper.addService(null,pkg,cls).equals(pkg+"/"+cls));
+        String others="com.other/.Svc1:com.gkd/.Svc2";
+        String added=AccessibilityKeeper.addService(others,pkg,cls);
+        ok(added.equals(others+":"+pkg+"/"+cls));
+        ok(AccessibilityKeeper.containsService(added,pkg,cls));
+        ok(AccessibilityKeeper.containsService(pkg+"/.TaskService",pkg,cls));
+        ok(AccessibilityKeeper.removeService(added,pkg,cls).equals(others));
+        ok(AccessibilityKeeper.removeService("com.other/.Svc1:"+pkg+"/.TaskService:com.gkd/.Svc2",pkg,cls).equals(others));
+        ok(AccessibilityKeeper.addService(pkg+"/.TaskService:"+others+":"+pkg+"/"+cls,pkg,cls).equals(others+":"+pkg+"/"+cls));
 
         // Resolution- & theme-independent ImportPattern checks (light + dark, empty list, disabled vs enabled pill).
         for(int[] cfg:new int[][]{{720,1600,0},{1080,2400,1},{1280,2788,0}}){

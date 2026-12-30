@@ -83,7 +83,8 @@ public class MainActivity extends Activity {
     private AeroUi.ChevronView templateChevron;
 
     // Expanded Card 1 (System) live references
-    private TextView detailClockTv,detailClockHint,detailAccSub,detailBatSub,detailOverlaySub;
+    private TextView detailClockTv,detailClockHint,detailAccSub,detailBatSub,detailOverlaySub,detailAutoKeepSub;
+    private LinearLayout detailAutoKeepBtns;
     private AeroUi.MechanicalSwitch detailAutoSwitch;
 
     // Expanded Card 2 (Redeem) live references
@@ -1205,6 +1206,27 @@ public class MainActivity extends Activity {
 
         detailOverlaySub=tv("",12f,SUB,cnFont,false);
         envCard.addView(buildSettingRow("悬浮窗提醒权限",detailOverlaySub,this::openOverlaySettings));
+        addDivider(envCard);
+
+        LinearLayout keepCol=new LinearLayout(this);
+        keepCol.setOrientation(LinearLayout.VERTICAL);
+        keepCol.addView(tv("无障碍自动恢复（可选）",15.5f,INK,cnFont,true));
+        addGap(keepCol,3);
+        detailAutoKeepSub=tv("",12f,SUB,cnFont,false);
+        keepCol.addView(detailAutoKeepSub);
+        envCard.addView(keepCol,new LinearLayout.LayoutParams(-1,-2));
+
+        detailAutoKeepBtns=new LinearLayout(this);
+        detailAutoKeepBtns.setOrientation(LinearLayout.HORIZONTAL);
+        detailAutoKeepBtns.setPadding(0,dp(10),0,0);
+        AeroUi.GelButton shizukuSysBtn=new AeroUi.GelButton(this,"Shizuku 一次授权",AeroUi.GelButton.STYLE_EMERALD,cnFont).setTextSp(12.5f);
+        shizukuSysBtn.setOnClickListener(v->triggerShizukuGrant(null));
+        AeroUi.GelButton rootSysBtn=new AeroUi.GelButton(this,"Root 一键授权",AeroUi.GelButton.STYLE_SILVER,cnFont).setTextSp(12.5f);
+        rootSysBtn.setOnClickListener(v->triggerRootGrant(null));
+        detailAutoKeepBtns.addView(shizukuSysBtn,new LinearLayout.LayoutParams(0,dp(38),1));
+        detailAutoKeepBtns.addView(hSpace(8));
+        detailAutoKeepBtns.addView(rootSysBtn,new LinearLayout.LayoutParams(0,dp(38),1));
+        envCard.addView(detailAutoKeepBtns,new LinearLayout.LayoutParams(-1,-2));
 
         body.addView(envCard,new LinearLayout.LayoutParams(-1,-2));
         addGap(body,14);
@@ -1739,6 +1761,18 @@ public class MainActivity extends Activity {
 
     void start(boolean checkOnly){
         if(TaskService.current==null){
+            if(AccessibilityKeeper.hasSecurePermission(this)){
+                Toast.makeText(this,"正在自动恢复无障碍服务…",Toast.LENGTH_SHORT).show();
+                AccessibilityKeeper.tryAutoEnableAsync(this,()->{
+                    if(TaskService.current!=null){
+                        TaskService.current.startTasks(checkOnly,false);
+                    }else{
+                        Toast.makeText(this,"无障碍服务暂未拉起，请点右上角手动开启",Toast.LENGTH_LONG).show();
+                    }
+                    update();
+                });
+                return;
+            }
             Toast.makeText(this,"请先点右上角开启无障碍服务",Toast.LENGTH_LONG).show();
             return;
         }
@@ -1758,6 +1792,7 @@ public class MainActivity extends Activity {
         boolean batOk=isBatteryWhitelisted();
         boolean ovOk=OverlayNotice.hasPermission(this);
         boolean ovRequired=Accounts.isDualSwitchEnabled(this);
+        boolean autoKeepOk=AccessibilityKeeper.hasSecurePermission(this);
         boolean allOk=accOk&&batOk&&(!ovRequired||ovOk);
 
         LinearLayout box=new LinearLayout(this);
@@ -1770,10 +1805,26 @@ public class MainActivity extends Activity {
         box.addView(healthRow("后台省电白名单",batOk?"已放行 · 正常":"受省电限制 · 定时易被杀",batOk));
         addGap(box,10);
         box.addView(healthRow("悬浮窗提醒权限",ovOk?"已允许 · 授权时浮窗提醒":(ovRequired?"未开启 · 双号切换建议开启":"未开启（单号模式可选）"),ovOk||!ovRequired));
+        addGap(box,10);
+        box.addView(healthRow("无障碍自动恢复（可选）",autoKeepOk?"已授权 · 掉线自动重开（无需常驻 Shizuku）":"授权一次后，系统关掉无障碍可自动拉起",autoKeepOk));
 
         LinearLayout footer=new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         Dialog[] holder=new Dialog[1];
+
+        if(!autoKeepOk){
+            addGap(box,10);
+            LinearLayout grantRow=new LinearLayout(this);
+            grantRow.setOrientation(LinearLayout.HORIZONTAL);
+            AeroUi.GelButton shizukuBtn=new AeroUi.GelButton(this,"Shizuku 一次授权",AeroUi.GelButton.STYLE_EMERALD,cnFont).setTextSp(12.5f);
+            shizukuBtn.setOnClickListener(v->triggerShizukuGrant(holder[0]));
+            AeroUi.GelButton rootBtn=new AeroUi.GelButton(this,"Root 一键授权",AeroUi.GelButton.STYLE_SILVER,cnFont).setTextSp(12.5f);
+            rootBtn.setOnClickListener(v->triggerRootGrant(holder[0]));
+            grantRow.addView(shizukuBtn,new LinearLayout.LayoutParams(0,dp(38),1));
+            grantRow.addView(hSpace(8));
+            grantRow.addView(rootBtn,new LinearLayout.LayoutParams(0,dp(38),1));
+            box.addView(grantRow,new LinearLayout.LayoutParams(-1,-2));
+        }
 
         if(allOk&&ovOk){
             AeroUi.GelButton okBtn=new AeroUi.GelButton(this,"状态完美",AeroUi.GelButton.STYLE_EMERALD,cnFont).setTextSp(14.5f);
@@ -1809,6 +1860,68 @@ public class MainActivity extends Activity {
 
         holder[0]=buildAeroDialog("运行环境自检",allOk?"状态正常":"待处理",box,footer);
         holder[0].show();
+    }
+
+    private void triggerShizukuGrant(Dialog toRefresh){
+        if(AccessibilityKeeper.hasSecurePermission(this)){
+            Toast.makeText(this,"已获得无障碍自动恢复权限",Toast.LENGTH_SHORT).show();
+            refreshAfterGrant(toRefresh);
+            return;
+        }
+        if(!ShizukuBridge.isInstalled(this)){
+            Toast.makeText(this,"未检测到 Shizuku，请先安装并通过无线调试启动",Toast.LENGTH_LONG).show();
+            return;
+        }
+        if(!ShizukuBridge.isAlive()){
+            Toast.makeText(this,"未连接到 Shizuku 服务，请确认 Shizuku 正在运行后重启本应用再试",Toast.LENGTH_LONG).show();
+            return;
+        }
+        if(!ShizukuBridge.hasPermission()){
+            boolean sent=ShizukuBridge.requestPermission(1001,granted->{
+                if(granted)runShizukuGrantAsync(toRefresh);
+                else Toast.makeText(this,"已取消 Shizuku 授权",Toast.LENGTH_SHORT).show();
+            });
+            if(!sent)Toast.makeText(this,"请求 Shizuku 授权失败，请重试",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        runShizukuGrantAsync(toRefresh);
+    }
+
+    private void runShizukuGrantAsync(Dialog toRefresh){
+        Toast.makeText(this,"正在通过 Shizuku 授予永久自动恢复权限…",Toast.LENGTH_SHORT).show();
+        new Thread(()->{
+            StringBuilder err=new StringBuilder();
+            boolean ok=AccessibilityKeeper.grantViaShizuku(getApplicationContext(),err);
+            handler.post(()->{
+                Toast.makeText(this,ok?"授权成功！之后可关闭甚至卸载 Shizuku，掉线会自动重开无障碍":err.toString(),Toast.LENGTH_LONG).show();
+                refreshAfterGrant(toRefresh);
+            });
+        },"shizuku-grant").start();
+    }
+
+    private void triggerRootGrant(Dialog toRefresh){
+        if(AccessibilityKeeper.hasSecurePermission(this)){
+            Toast.makeText(this,"已获得无障碍自动恢复权限",Toast.LENGTH_SHORT).show();
+            refreshAfterGrant(toRefresh);
+            return;
+        }
+        Toast.makeText(this,"正在尝试 Root 一键授权…",Toast.LENGTH_SHORT).show();
+        new Thread(()->{
+            StringBuilder err=new StringBuilder();
+            boolean ok=AccessibilityKeeper.grantViaRoot(getApplicationContext(),err);
+            handler.post(()->{
+                Toast.makeText(this,ok?"Root 授权成功！无障碍被系统关闭时会自动重新拉起":err.toString(),Toast.LENGTH_LONG).show();
+                refreshAfterGrant(toRefresh);
+            });
+        },"root-grant").start();
+    }
+
+    private void refreshAfterGrant(Dialog toRefresh){
+        update();
+        if(toRefresh!=null&&toRefresh.isShowing()){
+            toRefresh.dismiss();
+            handler.postDelayed(this::showHealthDialog,250);
+        }
     }
 
     private int currentVersionCode(){
@@ -1847,7 +1960,7 @@ public class MainActivity extends Activity {
             {"Q：「体验功能」任务失败或卡住怎么办？",
              "A：目前「体验功能」每日轮换的功能类型很多、界面按钮不固定，作者只有一个灰测账号，无法一次性测完所有体验功能，因此目前仍存在不少适配问题。新版已默认关闭该项；如果手动开启后遇到异常，建议先关闭「体验功能」选项，等待后续更新适配。"},
             {"Q：为什么每天重新打开后，无障碍服务会自动关闭？",
-             "A：部分机型在后台长时间休眠或跨天后会被系统回收无障碍服务，这是一个已知问题，将在后续版本重点排查修复。目前遇到自动关闭时，请先点主页最下方「系统权限」重新开启后再运行。"},
+             "A：部分机型在后台长时间休眠或跨天后会被系统回收无障碍服务。现在可以点击右上角状态胶囊进入「运行环境自检」（或「系统权限」），使用「Shizuku 一次授权」或「Root 一键授权」获得永久自动恢复权限——授权成功后即使关闭或卸载 Shizuku 也会生效，之后打开助手或定时触发时会自动拉起无障碍。"},
             {"Q：跳转设置后，找不到「无障碍」在哪 / 开关是灰色的？",
              "A：不同品牌手机对「无障碍」的叫法不一样（例如有的叫「辅助功能」「便捷辅助」「快捷与辅助」），本应用通常在里面的「已下载的应用 / 已安装的服务」里。如果遇到提示「受限制的设置」导致开关发灰，请到桌面长按本应用图标 → 应用信息 → 右上角三个点（或页面最底部）→ 开启「允许受限制的设置」后再回来开启。具体路径建议搜索一下自己手机型号的无障碍开启方法。"},
             {"Q：定时任务没触发，或者运行时被后台杀掉？",
@@ -2027,6 +2140,9 @@ public class MainActivity extends Activity {
         if(detailAccSub!=null)detailAccSub.setText(connected?"已连接 · 正常运行":"未开启 · 无法自动操作");
         if(detailBatSub!=null)detailBatSub.setText(batOk?"已放行 · 定时可靠":"受省电限制 · 易被后台杀掉");
         if(detailOverlaySub!=null)detailOverlaySub.setText(ovOk?"已允许 · 首次授权时浮窗提醒":"未开启 · 双号切换授权时建议开启");
+        boolean autoKeepOk=AccessibilityKeeper.hasSecurePermission(this);
+        if(detailAutoKeepSub!=null)detailAutoKeepSub.setText(autoKeepOk?"已授权 · 掉线后自动重开（无需常驻 Shizuku）":"授权一次后，系统关闭无障碍时自动重新拉起");
+        if(detailAutoKeepBtns!=null)detailAutoKeepBtns.setVisibility(autoKeepOk?View.GONE:View.VISIBLE);
 
         boolean redeemOn=State.isAutoRedeemEnabled(this);
         List<MallCatalog.Item> picked=MallCatalog.sortedForRedeem(State.redeemItems(this));
@@ -2086,6 +2202,9 @@ public class MainActivity extends Activity {
         super.onResume();
         updateForeground=true;
         openDownloadIntent(getIntent());
+        if(TaskService.current==null&&AccessibilityKeeper.hasSecurePermission(this)){
+            AccessibilityKeeper.tryAutoEnableAsync(this,this::update);
+        }
         handler.post(refresh);
         handler.post(this::showReport);
         handler.post(this::showBindNoticeIfNeeded);
