@@ -92,6 +92,9 @@ python test.py
 ## 鸣谢
 
 - 感谢 [LINUX DO](https://linux.do/) 社区的支持与交流。
+- 感谢 [@kele131725](https://github.com/kele131725)（[#4](https://github.com/Karos44/YuanBao-DailyHelper/issues/4)）提出 Root 自动恢复无障碍授权建议。
+- 感谢 [@f6812](https://github.com/f6812)（[#5](https://github.com/Karos44/YuanBao-DailyHelper/issues/5)）提出 Shizuku 自动恢复无障碍授权建议。
+- 感谢 [@2204528](https://github.com/2204528)（[#3](https://github.com/Karos44/YuanBao-DailyHelper/issues/3)）与 [@chengzhi-c](https://github.com/chengzhi-c)（[#1](https://github.com/Karos44/YuanBao-DailyHelper/issues/1)）提交的版本入口反馈与排查日志。
 
 ---
 
