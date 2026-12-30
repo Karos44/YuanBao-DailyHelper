@@ -450,6 +450,14 @@ final class Ui {
     boolean learningImportPage(){
         return !welfare()&&has("拍题答疑")&&has("作业批改");
     }
+    boolean tutorHomePage(){
+        return !welfare()&&!chatReady()&&!drawerOpen()&&has("AI精讲")
+                &&(has("拍照讲题")||either("历史记录")!=null||either("键盘输入")!=null);
+    }
+    boolean tutorBoardPage(){
+        if(welfare()||chatReady()||drawerOpen()||tutorHomePage())return false;
+        return has("AI精讲")&&(either("返回")!=null||contains("TutorBoard")||contains("按住说话")||has("继续"));
+    }
     Node findImportSelectable(int tabBottom,int screenHeight){
         int maxBottom=Math.round(screenHeight*0.86f);
         List<Node> unchecked=new ArrayList<>();

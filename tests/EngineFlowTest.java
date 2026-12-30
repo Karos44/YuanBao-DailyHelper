@@ -1646,6 +1646,79 @@ public class EngineFlowTest {
         ok(animRes.scanComplete&&animRes.completed==1&&animRes.failed==0&&animRun.done==3);
     }
 
+    static void funTutorBoardFlow()throws Exception{
+        for(boolean fastLoad:new boolean[]{true,false}){
+            class TutorRun extends Replay {
+                int done=2;
+                int screen=0; // 0=welfare, 1=tutorLoading, 2=tutorLoaded, 3=tutorHome, 4=chatHome
+                int boardPolls=0;
+                TutorRun(){
+                    dm.widthPixels=1280;dm.heightPixels=2788;dm.density=3.5f;
+                    for(String id:Rules.IDS)State.prefs(store).edit().putBoolean("selected_"+id,"fun".equals(id)).apply();
+                    render();
+                    onAction=this::handle;
+                }
+                void render(){
+                    page=new Ui();
+                    if(screen==0){
+                        label(page,"规则",120);label(page,"奖品记录",300);label(page,"兑换商城",300);
+                        Ui.Node fp=label(page,"",409);fp.rect=new Rect(56,409,1228,1232);
+                        UiTest.row(page,fp,"趣问元宝得积分",465).rect=new Rect(112,465,553,556);
+                        UiTest.row(page,fp,"已提问",490).rect=new Rect(938,490,1067,542);
+                        UiTest.row(page,fp,"(",490).rect=new Rect(1064,490,1092,542);
+                        UiTest.row(page,fp,""+done,490).rect=new Rect(1088,490,1116,542);
+                        UiTest.row(page,fp,"/",490).rect=new Rect(1113,490,1134,542);
+                        UiTest.row(page,fp,"3",490).rect=new Rect(1130,490,1158,542);
+                        UiTest.row(page,fp,")",490).rect=new Rect(1155,490,1169,542);
+                        Ui.Node c1=UiTest.add(page,"盔甲为何要有八块腹肌","","android.widget.Button",609);
+                        c1.rect=new Rect(112,609,444,1074);c1.clickable=true;
+                        Ui.Node c2=UiTest.add(page,"人为何会发烧？","","android.widget.Button",609);
+                        c2.rect=new Rect(472,609,808,1074);c2.clickable=true;
+                        label(page,"换一波",1113).rect=new Rect(546,1113,735,1176);
+                    }else if(screen==1){
+                        label(page,"AI精讲",209).rect=new Rect(547,209,734,292);
+                        UiTest.add(page,"","返回","android.view.View",208).rect=new Rect(91,208,175,292);
+                        label(page,"梳理中",1440);
+                    }else if(screen==2){
+                        label(page,"AI精讲",209).rect=new Rect(546,209,735,292);
+                        UiTest.add(page,"","返回","android.view.View",208).rect=new Rect(91,208,175,292);
+                        label(page,"TutorBoard 板书",131);
+                        label(page,"按住 说话",2582);
+                        label(page,"继续",2361);
+                    }else if(screen==3){
+                        label(page,"AI精讲",209).rect=new Rect(546,209,735,292);
+                        label(page,"拍照讲题",2575);
+                        UiTest.add(page,"","历史记录","android.view.View",208).rect=new Rect(1105,208,1189,292);
+                    }else{
+                        UiTest.add(page,"","抽屉页入口","android.view.View",208);
+                        UiTest.add(page,"","","android.widget.EditText",2474);
+                        label(page,"成长中心",2333).rect=new Rect(476,2333,672,2397);
+                    }
+                }
+                @Override Ui snapshot(){
+                    if(fastLoad&&screen==1&&++boardPolls>=2){screen=2;render();}
+                    return super.snapshot();
+                }
+                void handle(String action){
+                    if("UP".equals(action)||"DOWN".equals(action))return;
+                    if("盔甲为何要有八块腹肌".equals(action)||"人为何会发烧？".equals(action)){
+                        done=3;screen=1;render();
+                    }else if("BACK".equals(action)){
+                        if(screen==1||screen==2){screen=3;render();}
+                        else if(screen==3){screen=4;render();}
+                    }else if("成长中心".equals(action)){
+                        screen=0;render();
+                    }
+                }
+            }
+            TutorRun tr=new TutorRun();
+            long t0=tr.now();
+            Engine.Summary res=tr.run(false);
+            long elapsed=tr.now()-t0;
+            ok(res.scanComplete&&res.completed==1&&res.failed==0&&tr.done==3&&elapsed<30_000L);
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         fullRun();
         recovery();
@@ -1663,6 +1736,7 @@ public class EngineFlowTest {
         bottomTaskScanResilience();
         sameTemplateNoSubtitle298();
         mistakeRecordFlow();
+        funTutorBoardFlow();
         System.out.println(checks+" engine flow & account checks passed");
     }
 }

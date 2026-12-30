@@ -484,6 +484,12 @@ class Engine {
                 log("页面恢复：退出错题本/学习记录导入页，返回福利中心");
                 pressBack();continue;
             }
+            if(!u.chatReady()&&(u.tutorBoardPage()||u.tutorHomePage()
+                    ||lastActivity().endsWith("TutorBoardActivity")
+                    ||lastActivity().endsWith("TutorHomePageActivity"))){
+                log("页面恢复：退出 AI精讲 页面，返回福利中心");
+                pressBack();continue;
+            }
             if(u.contains("新版本")&&u.contains("立即更新")){
                 log("弹窗自愈：关闭版本更新提示");
                 pressBack();continue;
@@ -713,6 +719,24 @@ class Engine {
                     continue;
                 }
                 if(welfare)return;
+                if(u.tutorBoardPage()||lastActivity().endsWith("TutorBoardActivity")){
+                    log("趣味问答：已进入 AI精讲，等待板书加载后返回核验");
+                    long tutorEnd=now()+6500;
+                    while(now()<tutorEnd){
+                        sleep(800);
+                        Ui tu=read();
+                        if(tu==null||tu.welfare()||tu.chatReady()||tu.tutorHomePage())return;
+                        if(tu.contains("TutorBoard")||tu.contains("按住说话")||tu.has("继续")){
+                            sleep(1500);
+                            return;
+                        }
+                    }
+                    return;
+                }
+                if(u.tutorHomePage()||lastActivity().endsWith("TutorHomePageActivity")){
+                    log("趣味问答：处于 AI精讲 主页，返回核验进度");
+                    return;
+                }
                 if(learning!=null && sendLearningDraft(learning,u))continue;
                 if(u.chatReady()&&!u.generating()){
                     sleep(1400);
@@ -1447,10 +1471,11 @@ class Engine {
                     String nt=Rules.normalized(n.text);
                     String nd=Rules.normalized(n.desc);
                     if(nt.equals("换一波")||nt.equals("换一换")||nt.equals("领取")||nt.equals("已领取")
-                            ||nt.equals("已对话")||nt.equals("功能讲解")||nt.equals("去体验")
+                            ||nt.equals("已对话")||nt.equals("已提问")||nt.equals("功能讲解")||nt.equals("去体验")
                             ||nt.contains("做同款")||nd.contains("做同款")
-                            ||nt.matches("[\\d\\s()/]+")||nt.matches("已对话\\(?\\d+/\\d+\\)?"))continue;
-                    boolean isAsk=nt.equals("去提问")||nd.equals("去提问")||nt.contains("去提问")||nd.contains("去提问");
+                            ||nt.matches("[\\d\\s()/]+")||nt.matches("(?:已对话|已提问)\\(?\\d+/\\d+\\)?"))continue;
+                    boolean isAsk=nt.equals("去提问")||nd.equals("去提问")||nt.contains("去提问")||nd.contains("去提问")
+                            ||nt.equals("看精讲")||nd.equals("看精讲");
                     // Real TBS WebView exposes the left 做同款 card without "做同款" text and the two right
                     // question buttons without "去提问" text; keep only right-column cards in merged mode.
                     if(mergedMode&&!isAsk&&n.rect.centerX()<=screen.widthPixels*0.50f)continue;
@@ -1468,7 +1493,8 @@ class Engine {
                 });
                 Ui.Node pick=cards.get(0);
                 log("趣味问答：打开任务卡片");
-                boolean exactAsk=Rules.normalized(pick.text).equals("去提问")||Rules.normalized(pick.desc).equals("去提问");
+                boolean exactAsk=Rules.normalized(pick.text).equals("去提问")||Rules.normalized(pick.desc).equals("去提问")
+                        ||Rules.normalized(pick.text).equals("看精讲")||Rules.normalized(pick.desc).equals("看精讲");
                 Ui.LearningTurn turn=new Ui.LearningTurn(learningDrafts,pick);
                 tap(pick,exactAsk?.5f:.83f);
                 return turn;

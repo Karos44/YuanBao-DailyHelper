@@ -1072,6 +1072,47 @@ public class UiTest {
         ok(impNodes.findImportSelectable(334,2788)==sel1);
         ok(impNodes.findImportAction(2788)==impBtn2);
 
+        // Dec 30 趣问元宝得积分 split progress nodes ("已提问", "(", "2", "/", "3", ")") + AI精讲 pages.
+        Ui funSplit=new Ui();
+        Ui.Node funParent=row(funSplit,null,"",409);funParent.rect=new Rect(56,409,1228,1232);
+        row(funSplit,funParent,"趣问元宝得积分",465).rect=new Rect(112,465,553,556);
+        row(funSplit,funParent,"已提问",490).rect=new Rect(938,490,1067,542);
+        row(funSplit,funParent,"(",490).rect=new Rect(1064,490,1092,542);
+        row(funSplit,funParent,"2",490).rect=new Rect(1088,490,1116,542);
+        row(funSplit,funParent,"/",490).rect=new Rect(1113,490,1134,542);
+        row(funSplit,funParent,"3",490).rect=new Rect(1130,490,1158,542);
+        row(funSplit,funParent,")",490).rect=new Rect(1155,490,1169,542);
+        int[] fsP=funSplit.progressForId("fun");
+        ok(fsP!=null&&fsP[0]==2&&fsP[1]==3);
+
+        Ui tutorLoading=new Ui();
+        row(tutorLoading,null,"AI精讲",209).rect=new Rect(547,209,734,292);
+        add(tutorLoading,"","返回","android.view.View",208).rect=new Rect(91,208,175,292);
+        row(tutorLoading,null,"316保温杯适合装豆浆吗？",1440);
+        ok(tutorLoading.tutorBoardPage()&&!tutorLoading.tutorHomePage()&&!tutorLoading.welfare());
+
+        Ui tutorLoaded=new Ui();
+        row(tutorLoaded,null,"AI精讲",209).rect=new Rect(546,209,735,292);
+        row(tutorLoaded,null,"TutorBoard 板书",131);
+        row(tutorLoaded,null,"按住 说话",2582);
+        row(tutorLoaded,null,"继续",2361);
+        ok(tutorLoaded.tutorBoardPage()&&!tutorLoaded.tutorHomePage());
+
+        Ui tutorHome=new Ui();
+        row(tutorHome,null,"AI精讲",209).rect=new Rect(546,209,735,292);
+        row(tutorHome,null,"拍照讲题",2575);
+        add(tutorHome,"","历史记录","android.view.View",208).rect=new Rect(1105,208,1189,292);
+        ok(tutorHome.tutorHomePage()&&!tutorHome.tutorBoardPage()&&!tutorHome.welfare());
+
+        // Welfare center carrying top AI精讲 promo banner must NOT be misidentified as tutor pages.
+        Ui welfareWithTutorBanner=new Ui();
+        row(welfareWithTutorBanner,null,"AI精讲",180);
+        row(welfareWithTutorBanner,null,"返回",180);
+        row(welfareWithTutorBanner,null,"兑换商城",600);
+        row(welfareWithTutorBanner,null,"奖品记录",600);
+        row(welfareWithTutorBanner,null,"规则",180);
+        ok(welfareWithTutorBanner.welfare()&&!welfareWithTutorBanner.tutorBoardPage()&&!welfareWithTutorBanner.tutorHomePage());
+
         // Old 2.98.0 layout (MuMu 0) must still detect both same_template and fun separately.
         Ui old298=new Ui();
         row(old298,null,"问元宝得积分",300);
